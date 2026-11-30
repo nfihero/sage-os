@@ -149,9 +149,20 @@ export type GameModePanel = {
   programs: Record<string, { counts?: "always" | "never"; micro?: "keep" | "pause" }>;
 };
 
+export type BriefStyle = "executive" | "study" | "financial";
+export type BriefJob = {
+  id: string; source: string; path: string; title: string; style: BriefStyle; style_label: string;
+  provider: string; model: string; status: "running" | "done" | "failed" | "cancelled";
+  stage: string; chunks_done: number; chunks_total: number; pages: number | null;
+  markdown: string | null; error: string | null; scanned: boolean;
+  saved_uid: string | null; saved_batch: string | null; saved_path: string | null;
+  created: number; updated: number;
+};
+
 export type Panels = {
   gamemode?: GameModePanel;
   digests?: { jobs: DigestJob[] };
+  briefs?: { jobs: BriefJob[] };
   engine?: EnginePanel;
   chat?: { sessions: ChatSessionInfo[] };
   board?: Board; gpu?: Gpu; health?: Health; safety?: Guard[]; sessions?: ProfileSessions[];

@@ -2,59 +2,55 @@
 
 ## Mission
 
-**An AI that knows your work, on your own computer.** Sage OS is an app anyone can download: install it, give it
-your documents, and talk to an AI that answers from them, keeps what it learns as notes you can read, and does
-useful work on its own, like a brief before each meeting or a summary every morning. It never changes anything
-without asking, and your data never leaves your devices.
+**Private local AI that knows your documents.** Sage OS is a desktop app for Windows and Apple Silicon Mac: install
+it, drop in your PDFs, lecture slides, spreadsheets or financial filings, and get fast, page-cited summaries and answers
+running offline on your own computer — building a personal Bookshelf that never changes without your OK.
 
 ## The problem
 
-- People hear "AI agents" everywhere, but for most of them it's a buzzword: something for developers with
-  terminals, API keys and config files. What would an agent even do for them?
-- The AI they do use starts from zero every time. Their documents, notes and past conversations are scattered, so
-  every answer is generic.
-- Handing work to an AI feels risky: what did it change, and can it be undone?
+- Students and white-collar knowledge workers drown in dense PDFs, slide decks, textbooks and filings, while cloud AI
+  chats start from zero every time and require uploading private or work documents to outside servers.
+- Switching between tools leaves notes, sources and takeaways scattered, with no easy way to verify where a claim or
+  number came from.
+- Handing your knowledge base to an AI feels risky: what did it save or change, and can it be undone?
 
 ## What Sage OS is
 
 | Pillar | What it does for a person |
 |---|---|
-| **Installs like any app** | One download for Windows or Mac, no terminal, no account. It updates itself. |
-| **Any AI, including a free one** | A model that runs on the computer itself (private, free, offline), or ChatGPT, Gemini or Claude if they already use one. |
-| **Knows your work** | Your documents go on the Bookshelf; answers come from them and show where each fact came from. |
-| **Helpers that do things** | Ready-made helpers you switch on, like a morning brief, a weekly recap, or meeting prep, that work on a schedule and bring results to the Inbox. This is what "an AI agent" means here, in practice. |
-| **You stay in charge** | Nothing is saved or changed without your OK in the Inbox; everything can be undone; every helper's work is logged. |
-| **Your devices, no cloud** | Your computers pair with each other directly; nothing is stored anywhere else (D43). |
+| **Local AI first, free & offline** | Compact micro-models run directly on your laptop (8 GB+ RAM, no GPU required, no account, no subscription). Optional cloud AIs (Gemini, ChatGPT, Claude Code) stay one click away in Settings. |
+| **Two-speed document summarizer** | **Quick Brief** turns any dropped doc into a page-cited *Executive Brief*, *Study Guide*, or *Financial / Filing* brief in seconds to minutes (map-reduce for long docs). **Deep Digest** turns entire textbooks into chapter-by-chapter study notes. |
+| **Cited Bookshelf** | Every Quick Brief cites page/slide numbers and saves to your Bookshelf in one click; chat searches notes and documents by meaning and shows every source it read in a visible *Reading* strip. |
+| **You stay in charge** | Nothing enters your Bookshelf without your OK (1-click Save on Quick Briefs; Inbox review for Deep Digests and AI proposals), secret screening guards writes, and every change can be undone byte for byte. |
+| **Plain files you own** | Notes live as plain markdown on your computer; originals are never modified. |
 
 ## Who it's for
 
-Someone who has used ChatGPT, maybe, and nothing else: no terminal, no "agents", no markdown (D41). They have
-documents in many places and a busy calendar. Sage OS has to make sense to them in the first five minutes, on an
-ordinary laptop (8 GB of memory, no graphics card).
+Students (finance, accounting, law, STEM) and white-collar knowledge workers who live in PDFs, slide decks and reports on
+an ordinary 8–16 GB laptop and want fast, verifiable summaries and a private, cited knowledge base without uploading
+everything to the cloud.
 
 ## Principles
 
-1. **Independent.** Sage OS stands alone: no Hermes, Claude Code, GPU or developer tool is needed for anything a
-   person sees first. Integrations are extras.
-2. **Five minutes to value.** From download to a useful answer about their own documents in about five minutes;
-   every screen has one obvious next step (D41).
-3. **Agents you can see.** A helper says in plain words what it will do, when, and what it did; its results wait for
-   your OK.
-4. **Local first, no outside services.** Data, models and sync stay on the person's own devices (D43). The only
-   network calls are to the AIs they choose and to download the app, its updates and models.
-5. **The human approves what matters.** Helpers propose; people decide. Undo is exact.
-6. **Plain files you can walk away with.** Notes are markdown on disk, readable without Sage OS.
-7. **Honest status, calm screens.** Show what is actually running or stuck; ask for attention only when needed.
+1. **Local AI first.** Everything core works offline on your own computer; cloud AIs and power-user integrations stay
+   optional and out of sight until connected (D51).
+2. **Five minutes to value.** Two clear local model choices (*Fast & Light* vs *Higher Quality*), drop a document while
+   it downloads, and get a cited Quick Brief right away.
+3. **Every fact shows its source.** Page/slide citations in Quick Briefs and a visible *Reading* strip on every chat
+   reply.
+4. **Nothing enters without you.** You decide what is saved; secret screening runs before disk; undo is byte-exact.
+5. **Plain files you can walk away with.** Notes are markdown on disk, readable without Sage OS.
+6. **Honest status, calm screens.** Say clearly what fits your hardware, when a PDF needs OCR, and what is running.
 
 ## Why "Sage"
 
-1. **A wise mentor:** it plans, reviews and teaches, not only answers.
-2. **The colour green:** sage is a green; the phosphor theme, agent orbs and the S-trail icon follow it.
+1. **A wise mentor:** it summarizes, explains and cites, not only chats.
+2. **The colour green:** sage is a green; the phosphor theme, agent planet card and S-trail icon follow it.
 3. **SAGE: Semi-Autonomous Agent Ground Environment:** a nod to SAGE (Semi-Automatic Ground Environment), the 1950s
-   air-defence network run from rooms of CRT consoles.
+   CRT situation displays that inspired the visual world.
 
 ## Company framing
 
 Company name, structure and commercial model aren't decided yet. This file states the product mission only. Earlier
-versions of this file described a personal agent hub for the founder's own setup (Hermes, a GPU, Claude Code);
-D46 (18 Oct 2026) made Sage OS an independent app for new users.
+versions described a personal Hermes/Claude agent rig and later a broad scheduled-helpers vision; D51 (30 Nov 2026)
+narrowed Wave 1 around local-AI-first document summarization and a private, cited Bookshelf.

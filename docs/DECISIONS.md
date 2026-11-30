@@ -1250,3 +1250,21 @@ review.
   5. **It never hides its own content silently:** when more of the list is out of sight a fade says *more below*;
      arrow keys move through it and focus starts on the AI answering now (or the first one available).
 
+## D51 — Narrowed focus for Wave 1 testers: local-AI-first private Bookshelf + Quick Brief summarizer
+
+- **Date / by:** 2026-11-30, owner (interactive `/grill-me` alignment before Wave 1 tester launch)
+- **Status:** accepted; built in `0.35.0` (focus, Quick Brief, clean tester surface, download page) followed by `0.36.0` (Local OCR `S2`), then Wave 1 tester invites.
+- **Why:** Across 0.1–0.34, Sage OS accumulated four overlapping stories (personal agent hub, cited Bookshelf, multi-AI chat aggregator, and unbuilt scheduled helpers). For Wave 1 testers (students and white-collar/finance workers), a single sharp problem that works offline out of the box beats a broad unbuilt roadmap.
+- **Decision:**
+  1. **Local-AI-first identity:** Bundled local micro-models (`llama.cpp`) are the default zero-setup, zero-cost, 100% private experience. Cloud AIs (Gemini, ChatGPT, Claude Code) and `$ USAGE` stay available as optional extras tucked inside **Settings**, surfacing `$ USAGE` in the top bar only when a cloud AI is actively connected.
+  2. **Two-speed Document Summarizer:**
+     - **Quick Brief (new):** Map-reduce summarizer tuned for 3B–4B local micro-models over any length document (`sections.py` tiling), with **3 one-click styles** (*Executive Brief* default, *Study Guide*, *Financial / Filing*), exact page/slide citations, thinking-tag stripping, and **1-click Save to Bookshelf** (journaled, secret-screened, byte-exact undo in History). Triggered directly on file drop, from the top bar (**SUMMARIZE**), or from any document in Bookshelf → Sources.
+     - **Deep Digest (existing K12):** Kept alongside Quick Brief for full textbooks/handbooks, continuing to route chapter-by-chapter study notes through the Inbox.
+  3. **Two-card first-run local choice:** First run shows **Fast & Light** (~2.7 GB starter) beside **Higher Quality** (~5.7–7.1 GB best fit, honestly labeled if tight/too big for the machine) with estimated download time, alongside Step 2 (*Drop your documents*); cloud AIs fold into a quiet disclosure below.
+  4. **Clean Wave 1 tester surface (keeping the signature look):** Keep the phosphor aesthetic, WebGL planet card, and Doto clock. Hide half-built/legacy surfaces from new users: hide *Your devices* from Settings until P2/P3 sync transfers data; hide *Systems* / Hermes / Kanban unless Hermes is connected; rename *Report a problem* to *Feedback / Report* with a 1-click **Copy report** button for webmail testers.
+  5. **Local OCR (`S2`) before inviting testers:** `0.35.0` honestly detects scanned PDFs (no selectable text) and tells the user OCR is next; `0.36.0` adds offline OS-native OCR on Windows and macOS so scanned handouts and filings work on day one.
+  6. **Wave 1 download page (`site/index.html` on GitHub Pages):** Auto-detects Windows vs. Apple Silicon Mac, links directly to the right GitHub Release asset, and shows 3 plain install steps for unsigned builds plus a 5-minute tester checklist.
+  7. **Explicitly deferred until after Wave 1 feedback:** `P2`–`P4` device sync, `Y6` phone app, `U3`/`J1`/`M1`/`M2` scheduled helpers and meeting recorder, `A3` task board, `O1` organization bookshelves, and paid code-signing certificates.
+- **Revisit if:** Wave 1 testers hit install drop-off on unsigned builds (then prioritize signing) or consistently ask for sync or scheduled helpers before deeper document workflows.
+
+

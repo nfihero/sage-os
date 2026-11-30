@@ -1,11 +1,24 @@
 import { useRef, useState } from "react";
 import { post } from "../api";
+import type { BriefJob } from "../types";
+import { QuickBriefAction } from "./QuickBrief";
 
-/** Adding your documents from the app (O0): files picked or dropped go into the Bookshelf; a folder picked in the
- *  computer's own folder picker becomes a source. Nothing to configure, nothing to open in Explorer. */
-export default function AddDocs({ compact }: { compact?: boolean }) {
+export type UploadedDoc = {
+  saved: string; bytes: number; source: string; path: string; title: string;
+  pages?: number | null; scanned?: boolean;
+};
+
+/** Adding your documents from the app (O0, D51): files picked or dropped go into the Bookshelf; a folder picked in the
+ *  computer's own folder picker becomes a source. Right after dropping a file, offers 1-click Quick Brief. */
+export default function AddDocs({ compact, onUploaded, onBrief, hideQuickBrief }: {
+  compact?: boolean;
+  onUploaded?: (docs: UploadedDoc[]) => void;
+  onBrief?: (job: BriefJob) => void;
+  hideQuickBrief?: boolean;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState<{ tone: "ok" | "busy" | "err"; text: string } | null>(null);
+  const [recent, setRecent] = useState<UploadedDoc | null>(null);
   const [typing, setTyping] = useState(false);
   const [path, setPath] = useState("");
   const [over, setOver] = useState(false);
@@ -13,18 +26,37 @@ export default function AddDocs({ compact }: { compact?: boolean }) {
   const upload = async (files: File[]) => {
     if (!files.length) return;
     let done = 0;
+    const added: UploadedDoc[] = [];
     const failed: string[] = [];
+    setRecent(null);
     for (const f of files) {
       setMsg({ tone: "busy", text: `Adding ${f.name} (${done + 1} of ${files.length})…` });
       try {
         const r = await fetch(`/api/bookshelf/files?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f, headers: { "X-Sage-OS": "1" } });
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(body.detail ?? r.statusText);
+        added.push({
+          saved: body.saved ?? f.name,
+          bytes: body.bytes ?? f.size,
+          source: body.source ?? "library",
+          path: body.path ?? body.saved ?? f.name,
+          title: body.title ?? f.name,
+          pages: body.pages ?? null,
+          scanned: !!body.scanned,
+        });
         done++;
       } catch (e) { failed.push(`${f.name}: ${(e as Error).message}`); }
     }
+    if (added.length) {
+      setRecent(added[added.length - 1]);
+      onUploaded?.(added);
+    }
+    const scannedCount = added.filter((d) => d.scanned).length;
     setMsg(failed.length
       ? { tone: "err", text: `Added ${done} of ${files.length}. Not added: ${failed.join("; ")}` }
-      : { tone: "ok", text: `Added ${done} file${done === 1 ? "" : "s"}. Sage is reading ${done === 1 ? "it" : "them"} now; search finds ${done === 1 ? "it" : "them"} in a moment.` });
+      : scannedCount
+        ? { tone: "busy", text: `Added ${done} file${done === 1 ? "" : "s"}. ${scannedCount === 1 ? "That PDF looks like a scan (images only, no selectable text)." : `${scannedCount} PDFs look like scans (no selectable text).`} Text-based PDFs work today; built-in offline OCR is coming next.` }
+        : { tone: "ok", text: `Added ${done} file${done === 1 ? "" : "s"}. Sage is reading ${done === 1 ? "it" : "them"} now; search finds ${done === 1 ? "it" : "them"} in a moment.` });
   };
   const folder = async (typed?: string) => {
     setMsg({ tone: "busy", text: typed ? "Adding the folder…" : "Choose a folder in the window that just opened (it may be behind this one)…" });
@@ -59,6 +91,11 @@ export default function AddDocs({ compact }: { compact?: boolean }) {
         </div>
       )}
       {msg && <p role="status" className={`copy m-0 text-[12.5px] ${msg.tone === "err" ? "text-red" : msg.tone === "busy" ? "text-amber" : "text-cyan"}`}>{msg.text}</p>}
+      {!hideQuickBrief && recent && !recent.scanned && onBrief && (
+        <div className="border-t border-cyan/15 pt-2">
+          <QuickBriefAction source={recent.source} path={recent.path} title={recent.title} compact onStarted={onBrief} />
+        </div>
+      )}
     </div>
   );
 }

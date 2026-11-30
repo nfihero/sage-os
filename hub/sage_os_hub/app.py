@@ -54,6 +54,7 @@ from .knowledge import ProposalError, SearchIndex, SensitiveContent, Vault, Writ
 from .knowledge.mcp_http import build_server, mcp_path
 from .knowledge.briefing import Briefings
 from .knowledge.digest import Digests, readable_title
+from .knowledge.summarize import Briefs, STYLES as BRIEF_STYLES, ScannedDocumentError, inspect_file
 from .knowledge.builder import NoteBuilder, source_path
 from .knowledge.gdrive import DriveError, GoogleDrive
 from .knowledge.proposals import IMPORTER
@@ -168,6 +169,7 @@ class Hub:
         self.builder = NoteBuilder(self.vault, self.sources)
         self.briefings = Briefings(cfg.store.with_name("briefings.db"), self)
         self.digests = Digests(cfg.store.with_name("digest.db"), self)
+        self.briefs = Briefs(self.store.db, self.store.lock, self)
         # Y1.4: changes to synced tables are logged alongside the row (sync/changelog.py)
         self.changelogs = {
             "hub.db": ChangeLog(self.store.db, "hub.db", self.device.id, self.store.lock),
@@ -983,6 +985,19 @@ class DigestRequest(BaseModel):
     model: str | None = Field(default=None, max_length=300)
 
 
+class BriefRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=100)
+    path: str = Field(min_length=1, max_length=2000)
+    style: str = Field(default="executive", pattern="^(executive|study|financial)$")
+    provider: str | None = Field(default=None, max_length=100)   # default: local engine, else first ready model
+    model: str | None = Field(default=None, max_length=300)
+
+
+class BriefSaveRequest(BaseModel):
+    folder: str = Field(default="Summaries", min_length=1, max_length=200)
+    title: str | None = Field(default=None, max_length=120)
+
+
 class EngineModel(BaseModel):
     model: str = Field(min_length=1, max_length=300)
 
@@ -1136,6 +1151,7 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
         if "chat" in hub.agents:
             hub.agents["chat"].publish()
         hub.digests.publish()
+        hub.briefs.publish()
         await hub.sync.apply()                         # P1: the sync listener, if this device has paired devices
         if hub.engine:
             orphan = await asyncio.to_thread(hub.engine.reap_orphan)
@@ -1387,8 +1403,10 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             os.replace(part, dest)
         finally:
             part.unlink(missing_ok=True)
+        info = await asyncio.to_thread(inspect_file, dest)
         asyncio.create_task(hub.sync_soon("library"))
-        return {"saved": dest.name, "bytes": size}
+        return {"saved": dest.name, "bytes": size, "source": "library", "path": dest.name,
+                "title": readable_title(dest.name), "pages": info["pages"], "scanned": info["scanned"]}
 
     @app.post("/api/bookshelf/folders", dependencies=W)
     async def bookshelf_add_folder(body: FolderBody):
@@ -1543,6 +1561,7 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             raise HTTPException(409, str(exc))
         hub.event("knowledge", "bookshelf", "batch.undone", {"batch": batch_id, "files": b["files"]})
         await hub.undone(b, f"you undid {b['summary'] or batch_id}")
+        await asyncio.to_thread(hub.briefs.on_undo, batch_id)
         hub.refresh_vault()
         return b
 
@@ -1555,6 +1574,7 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             raise HTTPException(409, str(exc))
         hub.event("knowledge", "bookshelf", "note.undone", {"batch": batch_id, "paths": r["paths"]})
         await hub.undone(r["batch"], f"you undid one note: {r['paths'][0]}")
+        await asyncio.to_thread(hub.briefs.on_undo, batch_id)
         hub.refresh_vault()
         return r
 
@@ -1803,6 +1823,77 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             raise HTTPException(404, "no such digest")
         hub.digests.publish()
         return job
+
+    # -- Quick Brief: fast, cited document summaries (D51) --------------------------------------------------
+    @app.get("/api/briefs")
+    async def brief_list():
+        return {"jobs": await asyncio.to_thread(hub.briefs.list), "styles": BRIEF_STYLES}
+
+    @app.get("/api/briefs/{bid}")
+    async def brief_get(bid: str):
+        try:
+            return await asyncio.to_thread(hub.briefs.get, bid)
+        except KeyError:
+            raise HTTPException(404, "no such brief")
+
+    @app.post("/api/briefs", dependencies=W)
+    async def brief_start(body: BriefRequest):
+        provider, model = body.provider, body.model
+        if not provider:
+            serving = hub.engine.serving if hub.engine else None
+            if serving and serving.get("ready"):
+                provider, model = "engine", model or serving["id"]
+            else:
+                for p in await provider_models():
+                    if p["id"] == "hermes-router" or not p.get("models"):
+                        continue
+                    provider = p["id"]
+                    if not model:
+                        if p.get("kind") == "cloud":
+                            fam = {"openai": "openai", "gemini": "gemini"}.get(p["id"], p["id"])
+                            order = [r["model"] for r in hub.usage.list["models"] if r["provider"] == fam]
+                            arranged = modelnames.arrange(fam, [x["id"] for x in p["models"]], order)
+                            model = arranged[0]["id"] if arranged else p["models"][0]["id"]
+                        else:
+                            model = p["models"][0]["id"]
+                    break
+        if not provider:
+            raise HTTPException(400, "Start a local model first in MODELS (or from the home screen) to summarize documents.")
+        if provider not in hub.providers:
+            raise HTTPException(400, f"no model provider {provider!r}")
+        if not model and provider == "engine" and hub.engine:
+            model = (hub.engine.serving or {}).get("id")
+        if not model:
+            raise HTTPException(400, "Start a local model first in MODELS, or pick a model.")
+        try:
+            job = await asyncio.to_thread(hub.briefs.create, body.source, body.path, body.style, provider, model)
+        except KeyError:
+            raise HTTPException(404, "no such document in your Bookshelf")
+        except ScannedDocumentError as exc:
+            raise HTTPException(422, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        hub.event("knowledge", "bookshelf", "brief.started", {"brief": job["id"], "style": job["style"]})
+        return job
+
+    @app.post("/api/briefs/{bid}/cancel", dependencies=W)
+    async def brief_cancel(bid: str):
+        try:
+            return await asyncio.to_thread(hub.briefs.cancel, bid)
+        except KeyError:
+            raise HTTPException(404, "no such brief")
+
+    @app.post("/api/briefs/{bid}/save", dependencies=W)
+    async def brief_save(bid: str, body: BriefSaveRequest | None = None):
+        b = body or BriefSaveRequest()
+        try:
+            return await asyncio.to_thread(hub.briefs.save, bid, b.folder, b.title)
+        except KeyError:
+            raise HTTPException(404, "no such brief")
+        except SensitiveContent as exc:
+            raise HTTPException(409, str(exc))
+        except ProposalError as exc:
+            raise HTTPException(400, str(exc))
 
     # -- Google Drive (D22.5) ---------------------------------------------------------------------------
     # Google sends the browser back to this machine. Loopback only: a remote device can't finish sign-in.

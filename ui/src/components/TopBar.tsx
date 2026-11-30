@@ -16,9 +16,9 @@ const SERVICES = [
 
 type ThemeCtl = { theme: Theme; setTheme: (t: Theme) => void; motion: Motion; setMotion: (m: Motion) => void };
 
-export default function TopBar({ hub, inboxCount, compact, unseen, onSafety, theme, onLogo, onBookshelf, onGuide, onModels, onUsage, onReport, onDevices }: {
-  hub: HubState; inboxCount: number; compact: boolean; unseen: Guard[]; onSafety: () => void; theme: ThemeCtl; onLogo?: () => void;
-  onBookshelf: () => void; onGuide: () => void; onModels: () => void; onUsage: () => void; onReport: () => void; onDevices: () => void;
+export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, onSafety, theme, onLogo, onBookshelf, onBrief, onGuide, onModels, onConnect, onUsage, onReport }: {
+  hub: HubState; inboxCount: number; compact: boolean; unseen: Guard[]; showUsage?: boolean; onSafety: () => void; theme: ThemeCtl; onLogo?: () => void;
+  onBookshelf: () => void; onBrief: () => void; onGuide: () => void; onModels: () => void; onConnect: () => void; onUsage: () => void; onReport: () => void;
 }) {
   const vault = hub.panels.vault;
   const now = useNow(1000);
@@ -27,6 +27,7 @@ export default function TopBar({ hub, inboxCount, compact, unseen, onSafety, the
   const game = gameSummary(hub.panels.gamemode);
   const d = new Date(now * 1000);
   const hh = String(d.getHours()).padStart(2, "0"), mm = String(d.getMinutes()).padStart(2, "0"), ss = String(d.getSeconds()).padStart(2, "0");
+  const claudeUsage = Object.keys(hub.panels.claude_usage ?? {}).length > 0;
   return (
     <header className="relative z-30 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-cyan/25 bg-void/60 px-4 py-2 backdrop-blur">
       <div className="flex items-center gap-4">
@@ -47,8 +48,7 @@ export default function TopBar({ hub, inboxCount, compact, unseen, onSafety, the
           const state = s?.state ?? (s ? (s.up ? "up" : "down") : undefined);
           if (state === "absent") return null;            // not set up on this computer: optional (D22.1)
           const cls = state === "up" ? "up" : state === "down" ? "down" : "idle";
-          const tip = `${what}
-` + (!s ? "waiting" : state === "up" ? `up · ${s.ms} ms${s.version ? ` · v${s.version}` : ""}`
+          const tip = `${what}\n` + (!s ? "waiting" : state === "up" ? `up · ${s.ms} ms${s.version ? ` · v${s.version}` : ""}`
             : state === "down" ? `STOPPED · it was running earlier · ${s.error ?? ""}` : "not running (start it in Hermes if you use it)");
           return (
             <span key={k} title={tip} data-service={k} data-state={state ?? ""} className="readout flex items-center gap-1.5 text-[12px] tracking-[.12em]">
@@ -60,8 +60,12 @@ export default function TopBar({ hub, inboxCount, compact, unseen, onSafety, the
       </div>
 
       <div className="ml-auto flex flex-wrap items-center gap-3">
-        {/* O0: what a newcomer needs is always here; the rest (theme, motion, game mode, safety log) is in SETTINGS,
-            and game mode and safety come forward only when they have something to say */}
+        {/* D51: local-AI-first tester surface — Quick Brief, Bookshelf, Inbox, Guide, Feedback; Cloud AIs & $ Usage
+            tuck into SETTINGS unless a cloud AI is actively connected. */}
+        <button className="chip" onClick={onBrief} data-testid="brief-open" data-tour="brief"
+          title="Drop a document for a fast, cited Executive Brief, Study Guide or Financial summary">
+          SUMMARIZE
+        </button>
         <button className="chip" onClick={onBookshelf} data-testid="bookshelf-open"
           title={vault ? `Bookshelf: ${vault.count} notes${vault.problems ? `, ${vault.problems} with problems` : ""}` : "Bookshelf"}>
           BOOKSHELF <span className="font-dot text-[15px] leading-none">{vault?.count ?? "–"}</span>
@@ -76,15 +80,17 @@ export default function TopBar({ hub, inboxCount, compact, unseen, onSafety, the
             GAME MODE{!compact && <span className="text-ink/70"> · {game.label}</span>}
           </button>
         )}
-        <button onClick={onUsage} data-testid="usage-open" title="Usage & costs: tokens, spend, limits and prices for every AI"
-          className="flex items-center gap-2 hover:opacity-90">
-          {!compact && Object.keys(hub.panels.claude_usage ?? {}).length > 0 && <UsageBars usage={hub.panels.claude_usage} compact />}<span className="chip mute">$ USAGE</span>
-        </button>
+        {(showUsage || claudeUsage) && (
+          <button onClick={onUsage} data-testid="usage-open" title="Usage & costs: tokens, spend, limits and prices for connected AIs"
+            className="flex items-center gap-2 hover:opacity-90">
+            {!compact && claudeUsage && <UsageBars usage={hub.panels.claude_usage} compact />}<span className="chip mute">$ USAGE</span>
+          </button>
+        )}
         <UpdateChip />
         <button className="chip" onClick={onGuide} data-tour="guide" title="What Sage OS does, and a tour of the screen">? GUIDE</button>
-        <button className="chip mute" onClick={onReport} data-testid="report-open" title="Something not working? Tell us; you see everything before it's sent">
-          {compact ? "REPORT" : "REPORT A PROBLEM"}</button>
-        <Settings theme={theme} game={game} onModels={onModels} onSafety={onSafety} onDevices={onDevices} />
+        <button className="chip mute" onClick={onReport} data-testid="report-open" title="Share feedback or report a problem; you see everything before it's sent">
+          {compact ? "FEEDBACK" : "FEEDBACK / REPORT"}</button>
+        <Settings theme={theme} game={game} onModels={onModels} onConnect={onConnect} onUsage={onUsage} onSafety={onSafety} />
         <span className="flex items-center" title={hub.connected ? "hub stream connected" : "reconnecting to hub"}>
           <span className={`light ${hub.connected ? "up" : "down"}`} />
         </span>
@@ -102,8 +108,10 @@ function gameSummary(g: HubState["panels"]["gamemode"]): Game {         // game 
   return { busy: aside || g.state === "asking", label, tip };
 }
 
-/** Everything a newcomer doesn't need on the first day, one click away (O0). */
-function Settings({ theme, game, onModels, onSafety, onDevices }: { theme: ThemeCtl; game: Game; onModels: () => void; onSafety: () => void; onDevices: () => void }) {
+/** Everything a newcomer doesn't need on the first day, one click away (O0, D51). */
+function Settings({ theme, game, onModels, onConnect, onUsage, onSafety }: {
+  theme: ThemeCtl; game: Game; onModels: () => void; onConnect: () => void; onUsage: () => void; onSafety: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -120,10 +128,17 @@ function Settings({ theme, game, onModels, onSafety, onDevices }: { theme: Theme
       <button className="chip mute" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} data-testid="settings-open">⚙ SETTINGS</button>
       {open && (
         <div role="menu" className="border border-cyan/40 bg-void/95 py-1 shadow-[0_8px_30px_rgba(0,0,0,.6)] backdrop-blur"
-          style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", width: 270, zIndex: 60 }}>
-          <button role="menuitem" className={row} onClick={() => { setOpen(false); onDevices(); }} data-testid="devices-open">
-            <span className="copy flex-1">Your devices <span className="block text-[11px] text-mute">pair your other computers</span></span>
+          style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", width: 280, zIndex: 60 }}>
+          <button role="menuitem" className={row} onClick={() => { setOpen(false); onModels(); }}>
+            <span className="copy flex-1">Local models <span className="block text-[11px] text-mute">switch, install or stop models on this computer</span></span>
           </button>
+          <button role="menuitem" className={row} onClick={() => { setOpen(false); onConnect(); }} data-testid="settings-cloud">
+            <span className="copy flex-1">Cloud AIs (optional) <span className="block text-[11px] text-mute">connect Gemini, ChatGPT, Claude or Ollama</span></span>
+          </button>
+          <button role="menuitem" className={row} onClick={() => { setOpen(false); onUsage(); }}>
+            <span className="copy flex-1">Usage & costs <span className="block text-[11px] text-mute">tokens, spend and price list</span></span>
+          </button>
+          <div className="my-1 border-t border-cyan/15" />
           <label className={row}>
             <span className="copy flex-1">Look</span>
             <select value={theme.theme} onChange={(e) => theme.setTheme(e.target.value as Theme)}

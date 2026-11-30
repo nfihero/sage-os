@@ -5,35 +5,31 @@ starts. No dates; the order is the plan. Source: the design doc
 ([Sage OS — Design](https://claude.ai/code/artifact/af65a0a6-433a-48c3-b841-33d7aedab899)), extended
 on 30 Sep 2026 with the Bookshelf track.
 
-## The plan (18 Oct 2026 — DECISIONS D41, D43, D46)
+## The plan (30 Nov 2026 — DECISIONS D51)
 
-**Direction (D46):** an independent app that a person who has never used an AI agent downloads, installs and gets
-value from in five minutes, and in which "AI agents" are concrete helpers that do useful work. No outside services
-(D43).
+**Direction (D51):** Narrow Wave 1 around a single sharp, offline-ready product for students and white-collar/finance
+knowledge workers: **local-AI-first private Bookshelf + two-speed document summarizer (Quick Brief + Deep Digest)**,
+with clean unsigned distribution via a GitHub Pages download site and offline OCR before inviting Wave 1 testers.
 
-**Done so far:** the app on Windows and Mac with updates (W1, F1); the Bookshelf with review, undo, digests, briefing
-packs and meaning-based search (K1–K14); one chat space for every AI (W3); connect guides, keys in the keychain and
-costs (D40); plain words for first-time users (O0); the first Mac run's fixes (D42); secrets in the keychain (Y2);
-pairing devices (P1, 0.30.0).
+**Done so far:** Windows & Apple Silicon Mac app with signed auto-updates (W1, F1); Bookshelf with semantic search,
+review, undo, Deep Digests, and briefing packs (K1–K14); one chat space (W3); connect guides, keychain secrets, and
+cost tracking (D40, Y2); onboarding pass (O0); pairing foundation (P1); **Quick Brief document summarizer, clean
+local-first tester surface, two-card local first-run, and GitHub Pages download page (0.35.0, D51)**.
 
-**Next, in order:**
+**Next, in order (Wave 1 tester launch):**
 
-| # | Step | What a new user gets | Size |
+| # | Step | What a tester gets | Size |
 |---|---|---|---|
-| 1 | ~~**U2** five minutes to value~~ **built (0.31.0, D47); gate: the owner's timed run on the M1** | A starter model that downloads and starts in a few minutes on an 8 GB laptop (or a free Gemini key); add documents on the first screen; a first question suggested from them; the answer shows its sources. Gate: download to first useful answer in about five minutes on the owner's M1 | medium |
-| 2 | **U3** helpers (J1 + M1) | Ready-made helpers to switch on: morning brief, weekly recap, meeting prep (calendar), summarize each new document. Plain words for what each does and when; results in the Inbox; every run logged. Gate: a new user switches one on and gets its first result without help | medium |
-| 3 | **U1** clean download | One download page that picks the right file; Claude Code's sign-in run by the app (no terminal anywhere). **Signing deferred** (owner, 18 Oct): installers stay unsigned for now, so the README's first-open steps stay | medium |
-| 4 | **P2** sync chats and decisions | Paired devices share chats, inbox decisions, undo history and helpers' results | medium |
-| 5 | **P3** sync the Bookshelf | Notes and documents copy across between paired devices | medium |
-| 6 | **A3** task board | Hand bigger work to helpers by stage, without Hermes | medium |
-| 7 | **M2** note-taker | Sage listens to a meeting (with consent), transcribes on the computer, proposes notes and follow-ups | large |
+| 1 | ~~**Wave 1 Focus + Quick Brief + Download Page**~~ **built (0.35.0, D51)** | Local-AI-first surface (cloud AIs & `$ USAGE` in Settings; unfinished pairing & Hermes/Systems hidden), two-card local model first-run, map-reduce **Quick Brief** (*Executive Brief*, *Study Guide*, *Financial / Filing*) with 1-click Save to Bookshelf + exact undo, and a 1-page GitHub Pages download site (`site/index.html`) | medium |
+| 2 | **S2 — Offline Local OCR (0.36.0)** | Scanned PDFs (CamScanner handouts, older filings) and images read offline via OS-native OCR (macOS Vision / Windows WinRT OCR + `pypdfium2`), wired into Sources, Quick Brief, and `--self-check` in CI. **Gate:** Wave 1 clean-machine walkthrough on M1 Mac & Windows PC → invite Wave 1 testers | medium |
+| 3 | **Wave 1 tester feedback loop** | Collect real reports via **FEEDBACK / REPORT** (email or 1-click Copy) and let tester pull decide the next expansion | ongoing |
 
-**Along the way (U4, independence):** anything that assumes the founder's setup (Hermes, the GPU lane, the Systems
-board, terminal steps, developer wording) stays out of sight until a person connects it.
+**Explicitly deferred until after Wave 1 feedback:** `P2`–`P4` device sync, `Y6` phone app, `U3` / `J1` / `M1` / `M2`
+scheduled helpers & meeting note-taker, `A3` task board, `O1` organization bookshelves, and paid code signing (`U1`).
 
-**Later, order not set:** P4 sync away from home (or the owner's router VPN), Y6 the phone app, O1 organization
-bookshelves, S2 OCR, K9, K11, A4, Phases 4–6. **Open checks:** O0's gate (a real first-time user), pairing the owner's
-Mac and PC, K7's live Librarian run, G1 with a real game.
+### The plan before 30 Nov (18 Oct 2026 — D41, D43, D46)
+
+U2 (0.31.0) → U3 (helpers) → U1 (download page) → P2 → P3 → A3 → M2. Refocused by D51 above.
 
 ### The plan before 18 Oct (17 Oct 2026 — D41, D42, D43)
 

@@ -21,6 +21,7 @@ import Connect, { type ConnectSection } from "./components/Connect";
 import UsageScreen from "./components/UsageScreen";
 import Report from "./components/Report";
 import Devices from "./components/Devices";
+import QuickBriefModal, { type BriefOpenTarget } from "./components/QuickBrief";
 import { AgentPanel, DigestStrip, LibrarySearch, RecentNotes, SystemsStrip, askLocal, type AgentKey } from "./components/Home";
 
 type Tab = "home" | "agent" | "inbox" | "systems";
@@ -56,11 +57,13 @@ export default function App() {
   const [askErr, setAskErr] = useState<string | null>(null);
   const [shelfAt, setShelfAt] = useState<{ ref?: string; source?: { source: string; path: string } } | null>(null);
   const [shelf, setShelf] = useState(false);
+  const [briefOpen, setBriefOpen] = useState<BriefOpenTarget | null>(null);       // D51: Quick Brief summarizer
+  const [hasCloud, setHasCloud] = useState(false);                                // D51: show $ USAGE only if cloud AI connected
   const [models, setModels] = useState(false);
   const [connect, setConnect] = useState<ConnectSection | "any" | null>(null);   // D40: connect guides
   const [usage, setUsage] = useState(false);
-  const [reporting, setReporting] = useState(false);     // F1: Report a problem
-  const [devices, setDevices] = useState(false);         // P1: your devices
+  const [reporting, setReporting] = useState(false);     // F1: Feedback / Report
+  const [devices, setDevices] = useState(false);         // P1: kept for ?shot=devices, hidden from Settings until P2/P3 sync
   const [aisVersion, setAisVersion] = useState(0);
   const [pickAsk, setPickAsk] = useState(false);            // D42: the left card asks the chat to open its AI picker
   const [agentsOpen, setAgentsOpen] = useState(false);      // K7: trust, roles, activity
@@ -71,6 +74,7 @@ export default function App() {
   useEffect(() => {
     if (shot === "connect") setConnect("any"); else if (shot === "usage") setUsage(true); else if (shot === "devices") setDevices(true);
     else if (shot === "report") setReporting(true); else if (shot === "bookshelf") setShelf(true); else if (shot === "models") setModels(true);
+    else if (shot === "brief") setBriefOpen({});
     else if (shot === "picker") setTimeout(() => setPickAsk(true), 1500);         // the AI picker, once the chat has loaded
   }, []);
   const { panels } = hub;
@@ -129,7 +133,8 @@ export default function App() {
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {askErr && <div className="border border-amber/50 px-2 py-1 text-[12px] text-amber">{askErr} <button className="chip ml-1" onClick={() => setModels(true)}>MODELS</button></div>}
       <ChatSpace panels={panels} openId={chatOpen} onOpen={setChatOpen} onAnswering={setAnswering} onModels={() => setModels(true)}
-        onConnect={(s) => setConnect(s ?? "any")} onUsage={() => setUsage(true)} aisVersion={aisVersion} pickAsk={pickAsk} onPickDone={() => setPickAsk(false)} />
+        onConnect={(s) => setConnect(s ?? "any")} onUsage={() => setUsage(true)} onBrief={(job) => setBriefOpen({ id: job.id })}
+        onCloudStatus={setHasCloud} aisVersion={aisVersion} pickAsk={pickAsk} onPickDone={() => setPickAsk(false)} />
     </div>
   );
   const agentPanel = <AgentPanel agent={shown} answering={answering} panels={panels} lowPower={lowPower} onModels={() => setModels(true)}
@@ -147,6 +152,9 @@ export default function App() {
       {node}
     </div>
   );
+  const phoneTabs = hermesRan
+    ? ([["home", "Home", 0], ["agent", "AI", 0], ["inbox", "Inbox", cards], ["systems", "Systems", 0]] as const)
+    : ([["home", "Home", 0], ["agent", "AI", 0], ["inbox", "Inbox", cards]] as const);
 
   return (
     <>
@@ -156,18 +164,20 @@ export default function App() {
       <ScreenFx />
       <Handoffs />
       <div className="relative z-10 flex h-full flex-col">
-        <TopBar hub={hub} inboxCount={cards} compact={phone} unseen={safety.unseen} onSafety={safety.toggle} theme={theme} onLogo={() => setBoot((b) => b + 1)} onBookshelf={() => setShelf(true)} onGuide={() => setGuide("why")} onModels={() => setModels(true)} onUsage={() => setUsage(true)} onReport={() => setReporting(true)} onDevices={() => setDevices(true)} />
+        <TopBar hub={hub} inboxCount={cards} compact={phone} unseen={safety.unseen} showUsage={hasCloud} onSafety={safety.toggle} theme={theme}
+          onLogo={() => setBoot((b) => b + 1)} onBookshelf={() => setShelf(true)} onBrief={() => setBriefOpen({})}
+          onGuide={() => setGuide("why")} onModels={() => setModels(true)} onConnect={() => setConnect("any")}
+          onUsage={() => setUsage(true)} onReport={() => setReporting(true)} />
         {phone ? (
           <>
             <main className="flex min-h-0 flex-1 flex-col gap-2 p-2">
               {tab === "home" && <>{search}<div className="flex min-h-0 flex-1 flex-col">{conversation}</div></>}
               {tab === "agent" && <div className="min-h-0 flex-1 overflow-auto">{agentPanel}</div>}
               {tab === "inbox" && inboxView}
-              {tab === "systems" && <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto"><div className="flex min-h-[60%] flex-col">{board}</div>{gpu}</div>}
+              {tab === "systems" && hermesRan && <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto"><div className="flex min-h-[60%] flex-col">{board}</div>{gpu}</div>}
             </main>
-            <nav className="grid grid-cols-4 border-t border-cyan/30 bg-void/90 pb-[env(safe-area-inset-bottom)]">
-              {([["home", "Home", 0], ["agent", "AI", 0], ["inbox", "Inbox", cards], ["systems", "Systems", 0]] as const)
-                .map(([k, label, badge]) => (
+            <nav className={`grid border-t border-cyan/30 bg-void/90 pb-[env(safe-area-inset-bottom)] ${hermesRan ? "grid-cols-4" : "grid-cols-3"}`}>
+              {phoneTabs.map(([k, label, badge]) => (
                   <button key={k} onClick={() => setTab(k)}
                     className={`display relative py-3 text-[11px] ${tab === k ? "glow-cyan" : "text-mute"}`}>
                     {label}
@@ -180,29 +190,30 @@ export default function App() {
           <>
             <div className="flex items-end px-4 pt-2" role="tablist" aria-label="Views">
               <button role="tab" aria-selected={view === "home"} className={`htab !ml-0 [clip-path:polygon(0_0,100%_0,calc(100%-14px)_100%,0_100%)] ${view === "home" ? "on" : ""}`} onClick={() => setView("home")}>Home</button>
+              <button className="htab" onClick={() => setBriefOpen({})}>Summarize</button>
               <button className="htab" onClick={() => { setShelfAt(null); setShelf(true); }}>Bookshelf</button>
-              <button role="tab" aria-selected={view === "systems"} data-tour="systems-tab" className={`htab ${view === "systems" ? "on" : ""}`} onClick={() => setView("systems")}>Systems</button>
+              {hermesRan && <button role="tab" aria-selected={view === "systems"} data-tour="systems-tab" className={`htab ${view === "systems" ? "on" : ""}`} onClick={() => setView("systems")}>Systems</button>}
             </div>
-            {view === "home" ? (
+            {view === "home" || !hermesRan ? (
               <main className="grid min-h-0 flex-1 gap-x-4 gap-y-3 px-4 pb-4 pt-2" style={{
                 gridTemplateColumns: "clamp(240px, 18vw, 300px) minmax(0,1fr) clamp(300px, 23vw, 400px)",
-                gridTemplateRows: "minmax(0,1fr) auto",
-                gridTemplateAreas: `"agent centre inbox" "sys sys sys"`,
+                gridTemplateRows: hermesRan ? "minmax(0,1fr) auto" : "minmax(0,1fr)",
+                gridTemplateAreas: hermesRan ? `"agent centre inbox" "sys sys sys"` : `"agent centre inbox"`,
               }}>
                 {cell("agent", <div className="min-h-0 flex-1 overflow-auto">{agentPanel}</div>)}
                 {cell("centre", <div className="flex min-h-0 flex-1 flex-col gap-3">{search}<div className="flex min-h-0 flex-1 flex-col">{conversation}</div></div>)}
                 {cell("inbox", <div className="flex min-h-0 flex-1 flex-col gap-3"><div className="flex min-h-[40%] flex-1 flex-col">{inboxView}</div><DigestStrip panels={panels} /><div className="flex max-h-[34%] min-h-0 flex-col"><RecentNotes panels={panels} onOpenNote={openNote} onLibrary={() => { setShelfAt(null); setShelf(true); }} /></div></div>)}
-                <div style={{ gridArea: "sys" }}><SystemsStrip panels={panels} onSystems={() => setView("systems")} /></div>
+                {hermesRan && <div style={{ gridArea: "sys" }}><SystemsStrip panels={panels} onSystems={() => setView("systems")} /></div>}
               </main>
             ) : (
               <main className="grid min-h-0 flex-1 gap-x-4 gap-y-3 px-4 pb-4 pt-2" style={{
                 gridTemplateColumns: "minmax(0,1fr) clamp(300px, 26vw, 440px)",
-                gridTemplateRows: hermesRan ? "minmax(0,1fr) minmax(0,1fr)" : "minmax(0,1fr)",
-                gridTemplateAreas: hermesRan ? `"board gpu" "board local"` : `"board gpu"`,
+                gridTemplateRows: "minmax(0,1fr) minmax(0,1fr)",
+                gridTemplateAreas: `"board gpu" "board local"`,
               }}>
                 {cell("board", board)}
                 {cell("gpu", gpu)}
-                {hermesRan && cell("local", local)}
+                {cell("local", local)}
               </main>
             )}
           </>
@@ -211,7 +222,11 @@ export default function App() {
       <SafetyDrawer open={safety.open} safety={panels.safety ?? []} events={hub.events} onClose={safety.close} onOpenTask={setOpenTask} />
       <SafetyToast unseen={safety.unseen} open={safety.open} onOpen={safety.toggle} />
       {shelf && <Bookshelf panel={panels.vault} sources={panels.sources} digests={panels.digests} proposals={inbox.filter((i) => i.source === "bookshelf").length}
+        onBrief={(job) => { setShelf(false); setBriefOpen({ id: job.id }); }}
         initialRef={shelfAt?.ref} initialSource={shelfAt?.source} onClose={() => { setShelf(false); setShelfAt(null); }} />}
+      {briefOpen && <QuickBriefModal panels={panels} initial={briefOpen} onClose={() => setBriefOpen(null)} onOpenNote={openNote}
+        onAskDoc={ask} onModels={() => { setBriefOpen(null); setModels(true); }}
+        onDeepDigest={(d) => { setBriefOpen(null); openSource(d); }} />}
       {connect && <Connect focus={connect === "any" ? null : connect} onClose={() => { setConnect(null); setAisVersion((v) => v + 1); }}
         onModels={() => { setConnect(null); setModels(true); }} onUsage={() => { setConnect(null); setUsage(true); }} />}
       {reporting && <Report onClose={() => setReporting(false)} />}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { get, post } from "../api";
-import type { Batch, DigestJob, NoteFull, NoteMeta, SearchResult, SourcesPanel, VaultPanel } from "../types";
+import type { Batch, BriefJob, DigestJob, NoteFull, NoteMeta, SearchResult, SourcesPanel, VaultPanel } from "../types";
 import Sources from "./Sources";
 import Digests from "./Digests";
 import AddDocs from "./AddDocs";
@@ -10,8 +10,9 @@ import Storage from "./Storage";
 import { ago, useNow } from "../util";
 
 /** The Bookshelf reader: browse (K1) and search (K2) the vault, read-only. Writes arrive with K3 via the inbox. */
-export default function Bookshelf({ panel, sources, digests, proposals = 0, onClose, initialRef, initialSource }: {
+export default function Bookshelf({ panel, sources, digests, proposals = 0, onClose, onBrief, initialRef, initialSource }: {
   panel?: VaultPanel; sources?: SourcesPanel; digests?: { jobs: DigestJob[] }; proposals?: number; onClose: () => void;
+  onBrief?: (job: BriefJob) => void;
   initialRef?: string | null; initialSource?: { source: string; path: string } | null;   // opened from the home screen
 }) {
   const [fetched, setFetched] = useState<VaultPanel | null>(null);
@@ -86,7 +87,7 @@ export default function Bookshelf({ panel, sources, digests, proposals = 0, onCl
         </div>
         {openErr && <div className="border-b border-red/40 px-3 py-1 text-[12px] text-red">{openErr}</div>}
 
-        {view === "storage" ? <Storage /> : view === "digests" ? <Digests jobs={digests?.jobs ?? []} /> : view === "sources" ? <Sources key={cited ? cited.source + cited.path : ""} panel={sources} doc={cited} /> : view === "history" ? <History changed={vault?.notes} /> : <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        {view === "storage" ? <Storage /> : view === "digests" ? <Digests jobs={digests?.jobs ?? []} /> : view === "sources" ? <Sources key={cited ? cited.source + cited.path : ""} panel={sources} doc={cited} onBrief={onBrief} /> : view === "history" ? <History changed={vault?.notes} /> : <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           <aside className={`flex min-h-0 flex-col border-cyan/20 md:w-[330px] md:shrink-0 md:border-r ${current ? "hidden md:flex" : "flex flex-1 md:flex-none"}`}>
             <div className="flex items-center gap-2 border-b border-cyan/20 p-2">
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search notes…" aria-label="Search notes"

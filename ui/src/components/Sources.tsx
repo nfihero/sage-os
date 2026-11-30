@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { get, post } from "../api";
-import type { BuildResult, GoogleStatus, SourceCollection, SourceDoc, SourceHit, SourceInfo, SourcesPanel } from "../types";
+import type { BriefJob, BuildResult, GoogleStatus, SourceCollection, SourceDoc, SourceHit, SourceInfo, SourcesPanel } from "../types";
 import { ago, useNow } from "../util";
 import AddDocs from "./AddDocs";
 import { DigestStart } from "./Digests";
+import { QuickBriefAction } from "./QuickBrief";
 
 /** The source library (D15): read-only copies of chosen folders, searchable, citable, never edited. */
-export default function Sources({ panel, doc }: { panel?: SourcesPanel; doc?: { source: string; path: string } | null }) {
+export default function Sources({ panel, doc, onBrief }: {
+  panel?: SourcesPanel; doc?: { source: string; path: string } | null; onBrief?: (job: BriefJob) => void;
+}) {
   const [fetched, setFetched] = useState<SourcesPanel | null>(null);
   const data = panel ?? fetched;
   const [q, setQ] = useState("");
@@ -34,7 +37,7 @@ export default function Sources({ panel, doc }: { panel?: SourcesPanel; doc?: { 
             className="w-full border border-cyan/35 bg-void/80 px-2 py-1 text-[12.5px] text-ink outline-none placeholder:text-mute focus:border-cyan" />
         </div>
         <div className="panel-body text-[12.5px]">
-          {!q.trim() && <div className="mb-3"><AddDocs compact={sources.some((s) => s.files > 0)} /></div>}
+          {!q.trim() && <div className="mb-3"><AddDocs compact={sources.some((s) => s.files > 0)} onBrief={onBrief} /></div>}
           {!q.trim() && data?.google && sources.some((s) => s.google) && <GoogleCard g={data.google} />}
           {!q.trim() && sources.map((s) => <SourceCard key={s.name} s={s} />)}
           {q.trim() && hits && (
@@ -53,8 +56,8 @@ export default function Sources({ panel, doc }: { panel?: SourcesPanel; doc?: { 
         </div>
       </aside>
       <section className={`min-h-0 min-w-0 flex-1 flex-col ${open ? "flex" : "hidden md:flex"}`}>
-        {open ? <DocView hit={open} onBack={() => setOpen(null)} />
-          : <div className="m-auto max-w-md p-6 text-center text-[12.5px] text-mute">Search your documents, then pick one to read it. Your AI reads and cites them too; they're never changed here.</div>}
+        {open ? <DocView hit={open} onBack={() => setOpen(null)} onBrief={onBrief} />
+          : <div className="m-auto max-w-md p-6 text-center text-[12.5px] text-mute">Search your documents, then pick one to read or summarize it. Your AI reads and cites them too; they're never changed here.</div>}
       </section>
     </div>
   );
@@ -198,7 +201,7 @@ function BuildNotes({ name, synced }: { name: string; synced: number | null }) {
   );
 }
 
-function DocView({ hit, onBack }: { hit: SourceHit; onBack: () => void }) {
+function DocView({ hit, onBack, onBrief }: { hit: SourceHit; onBack: () => void; onBrief?: (job: BriefJob) => void }) {
   const [pages, setPages] = useState<SourceDoc[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const load = (offset: number) =>
@@ -218,6 +221,11 @@ function DocView({ hit, onBack }: { hit: SourceHit; onBack: () => void }) {
       <div className="panel-body">
         {err && <div className="text-red">{err}</div>}
         {pages[0]?.note && <div className="mb-2 text-[12px] text-amber">{pages[0].note}</div>}
+        {onBrief && last && last.chars > 0 && (
+          <div className="mb-2.5 border border-cyan/25 bg-cyan/5 p-2.5">
+            <QuickBriefAction source={hit.source} path={hit.path} title={hit.title} onStarted={onBrief} />
+          </div>
+        )}
         {last && last.chars > 4000 && <div className="mb-2"><DigestStart key={hit.path} source={hit.source} path={hit.path} /></div>}
         <pre className="whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-ink/85">{pages.map((p) => p.text).join("")}</pre>
         {last?.more && <button className="chip mt-2" onClick={() => load(last.offset + last.text.length)}>LOAD MORE</button>}

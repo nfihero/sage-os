@@ -10,31 +10,31 @@ web
 
 ## Users
 
-- **Primary (from 18 Oct 2026, D46): new users.** Someone who has used ChatGPT, maybe, and nothing else: no terminal, no "agents", no markdown (D41). An ordinary 8 GB laptop (1366×768 is common), no graphics card. Sage OS has to make sense in the first five minutes.
-- **Also: the owner, daily.** Keeps Sage OS open for hours beside other work on a gaming PC with a large GPU; reviews digests, asks their notes, runs local and cloud AIs.
-- **Testers (F1).** Friends starting from an empty Bookshelf on their own Mac, reporting problems.
+- **Primary (from 30 Nov 2026, D51): students and white-collar knowledge workers** (finance, accounting, research, analysis) who work heavily with PDFs, lecture slides, spreadsheets, and filings on an ordinary 8–16 GB laptop (no graphics card required, no terminal, no API keys).
+- **Also: the owner, daily.** Uses Sage OS on both Mac and gaming PC; reviews digests, summarizes filings and readings, and optionally connects cloud AIs.
+- **Wave 1 Testers.** Peers installing from the GitHub Pages download page on Mac or Windows, testing local Quick Brief + cited Bookshelf + Feedback / Report.
 
 ## Product Purpose
 
-A "Wikipedia for yourself": your notes and documents become a library that every AI you use reads from, and that grows only with your approval. Success: you find and ask about your own knowledge faster than anywhere else, and nothing enters the library without you seeing it.
+**Private local AI that knows your documents.** Drop in PDFs, slide decks, spreadsheets, or filings → get fast, page-cited summaries (Quick Brief + chapter-by-chapter Deep Digest) and cited Q&A running offline on your own computer → save what matters to a personal Bookshelf that never changes without your OK and undoes byte for byte.
 
 ## Positioning
 
-Local-first and model-agnostic. Your library lives on your devices; any AI (a local model on your GPU, Claude, ChatGPT, Gemini) answers from it with the same tools; agents propose notes and only you file them, with exact undo. A chat app or a notes app alone can't make that claim.
+Local-AI-first, private, and verifiable. Compact micro-models run directly on your laptop with zero subscription and zero cloud uploads; Quick Brief cites exact page/slide numbers and saves with one click (and exact undo); optional cloud AIs (Gemini, ChatGPT, Claude Code) stay available inside Settings.
 
 ## Operating Context
 
 - Open all day in a desktop window; closed to the tray, not quit.
-- Sessions mix: search and ask the library, review inbox cards (note proposals, permission requests), watch digests progress, switch agents, check the machine (GPU memory, game mode).
-- Shares the computer with games; the local model steps aside when a game needs the GPU (G1).
+- Core loop: drop a document → run **Quick Brief** (Executive Brief / Study Guide / Financial) or **Deep Digest** → save to Bookshelf → search by meaning and ask follow-up questions with visible **Reading** citations.
+- Shares the computer with games on gaming PCs; the local model steps aside when a game needs the GPU (G1).
 
 ## Capabilities and Constraints
 
-- Library: notes (markdown) plus documents; keyword search; digests turn long documents into proposed notes chapter by chapter.
-- Agents and models: a local llama.cpp engine; Claude Code; any OpenAI-compatible model; each gets the library tools (search, read, propose).
-- Inbox: everything that needs the user, with review note by note and exact undo.
-- Desktop app with tray; phone layout must work (375 px wide); keyboard use matters (Ctrl+K search).
-- Must not assume Hermes, a GPU or a terminal (D22): anything not set up reads "not connected", never broken.
+- Library & Summarizer: plain-markdown Bookshelf + source documents; meaning-based local search; **Quick Brief** map-reduce summarizer with 3 styles and page citations (D51); **Deep Digest** chapter-by-chapter textbook notes (K12); offline OCR (`S2`) landing in v0.36.0.
+- Local engine first: bundled `llama.cpp` with two-card first-run choice (*Fast & Light* vs *Higher Quality*); optional Cloud AIs (Gemini, ChatGPT, Claude Code, Ollama) tucked inside Settings.
+- Inbox & Undo: 1-click Save on Quick Briefs and Inbox review on Deep Digests / agent proposals; secret screening before disk; exact byte-for-byte undo in History.
+- Desktop app with tray and signed auto-updates; phone layout works (375 px wide); keyboard shortcuts (Ctrl+K search).
+- Clean Wave 1 surface: Hermes, Systems, and unfinished device-sync UI stay hidden until applicable.
 
 ## Brand Commitments
 

@@ -16,34 +16,34 @@ function markSeen() {
   try { localStorage.setItem(SEEN, "1"); } catch { /* private mode */ }
 }
 
-// Written for someone who has never used an AI agent (D41.1): what you do, in plain words, not how it's built.
+// Written for someone who has never used a local AI app (D41.1, D51): plain words, local-AI-first.
 const START: [string, string][] = [
-  ["Pick an AI", "Use a free one that runs on this computer, or connect one you already use: ChatGPT, Claude or Gemini."],
-  ["Add your documents", "Sage reads them, so answers come from your own work. Your files stay on this computer."],
-  ["Ask, and approve what it saves", "When an AI wants to save a note, it asks in your Inbox first. You say yes or no."],
+  ["Start a local AI", "Pick Fast & Light or Higher Quality. It runs on this computer, free and offline — nothing leaves your machine."],
+  ["Drop your documents", "Add PDFs, lecture slides, spreadsheets or memos. Hit SUMMARIZE for a cited Executive Brief, Study Guide or Financial brief."],
+  ["Save & ask with citations", "Save briefs to your Bookshelf in one click (with exact undo), and ask follow-up questions that cite your files."],
 ];
 
 const RULES: [string, string][] = [
-  ["It asks before it acts.", "Nothing is saved or changed until you approve it in the Inbox."],
-  ["Your files stay here.", "Your documents and notes live on this computer. Google Drive is only read, never changed."],
-  ["Use any AI.", "A free one on this computer, or ChatGPT, Claude or Gemini. $ USAGE shows what each one costs."],
-  ["Everything can be undone.", "Bookshelf → History puts your notes back exactly as they were."],
+  ["Private on this computer.", "Local AI runs directly on your machine with no subscription and no account. Your files stay here."],
+  ["Nothing enters without you.", "Summaries save only when you click Save, and chapter-by-chapter digests wait in your Inbox first."],
+  ["Every fact shows its source.", "Quick Briefs cite page or slide numbers, and chat answers show the exact notes and files they read."],
+  ["Everything can be undone.", "Bookshelf → History puts your notes back byte for byte. Optional cloud AIs live in ⚙ SETTINGS."],
 ];
 
 type Step = { target: string; title: string; body: string };
 const STEPS: Step[] = [
-  { target: '[data-tour="agent"]', title: "Your AI",
-    body: "The AI you're talking to. Its planet lights up when it's ready and moves while it answers." },
+  { target: '[data-tour="agent"]', title: "Your local AI",
+    body: "The AI answering you. Its planet lights up when it's ready and moves while it thinks or summarizes." },
+  { target: '[data-tour="brief"]', title: "Summarize any document",
+    body: "Drop a PDF, slide deck or filing for a fast Executive Brief, Study Guide or Financial summary with page citations." },
   { target: '[data-tour="search"]', title: "Search and ask",
-    body: "Type to find something in your notes and documents. Press Enter to ask your AI instead; under its answer you'll see which notes it used." },
+    body: "Type to search your notes and documents by meaning. Press Enter to ask your AI; under its reply you'll see what it read." },
   { target: '[data-tour="inbox"]', title: "Inbox: things that need your OK",
-    body: "When an AI wants to save a note or run something, it asks here. Approve it or say no. Nothing happens without you." },
-  { target: '[data-tour="systems-tab"]', title: "Systems",
-    body: "What's running behind the scenes, like the graphics card. You can ignore it." },
-  { target: '[data-testid="bookshelf-open"]', title: "Bookshelf: your notes and documents",
-    body: "Add your documents here. Sage turns them into notes, and each one waits for your OK in the Inbox first." },
+    body: "Long textbook digests and AI-suggested notes arrive here so you can review, edit or drop each one before it's filed." },
+  { target: '[data-testid="bookshelf-open"]', title: "Bookshelf: your notes and files",
+    body: "Browse your saved briefs, notes, source files, Deep Digests, and exact undo History." },
   { target: '[data-tour="guide"]', title: "That's it",
-    body: "Open GUIDE any time to see this again. If something isn't working, REPORT A PROBLEM is right next to it." },
+    body: "Open ? GUIDE any time. Want to tell us what worked or broke? Click FEEDBACK / REPORT right next to it." },
 ];
 
 export default function Guide({ open, panels, onClose, onBookshelf }: {
@@ -73,17 +73,17 @@ export default function Guide({ open, panels, onClose, onBookshelf }: {
         role="dialog" aria-modal="true" aria-labelledby="guide-title" data-testid="guide">
         <div className="panel-head">
           <span className="tab">GUIDE</span>
-          <span className="text-mute normal-case tracking-normal">what Sage OS does · how to start</span>
+          <span className="text-mute normal-case tracking-normal">private local AI · document summaries · cited Bookshelf</span>
           <button onClick={close} className="ml-auto text-mute hover:text-cyan" aria-label="close guide">✕</button>
         </div>
         <div className="flex flex-col gap-6 p-5 sm:p-8">
           <header className="flex flex-col gap-3">
             <h1 id="guide-title" className="display glow-cyan text-[clamp(26px,4vw,40px)] leading-[1.05] tracking-[.06em]">
-              An AI that knows your work
+              Private AI that knows your documents
             </h1>
             <p className="guide-copy text-[14px] leading-relaxed text-ink/90">
-              Sage OS is a place to talk to AI about your own work. Give it your documents and it answers from them, and
-              it keeps what it learns as notes you can read. It never changes anything without asking you first.
+              Sage OS runs a local AI right on your computer. Drop in your PDFs, lecture slides or filings to get cited
+              summaries and answers — and build a personal Bookshelf that never changes without your OK.
             </p>
           </header>
 

@@ -38,9 +38,10 @@ function group(rows: ThreadRow[], now: number): [string, ThreadRow[]][] {
   return Object.entries(g).filter(([, v]) => v.length);
 }
 
-export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModels, onConnect, onUsage, aisVersion, pickAsk, onPickDone }: {
+export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModels, onConnect, onUsage, onBrief, onCloudStatus, aisVersion, pickAsk, onPickDone }: {
   panels: Panels; openId: string | null; onOpen: (id: string | null) => void; onAnswering: (a: Answering) => void; onModels: () => void;
-  onConnect: (s?: ConnectSection) => void; onUsage: () => void; aisVersion: number; pickAsk: boolean; onPickDone: () => void;
+  onConnect: (s?: ConnectSection) => void; onUsage: () => void; onBrief?: (job: import("../types").BriefJob) => void;
+  onCloudStatus?: (hasCloud: boolean) => void; aisVersion: number; pickAsk: boolean; onPickDone: () => void;
 }) {
   const now = useNow(30000);
   const [rows, setRows] = useState<ThreadRow[] | null>(null);
@@ -58,7 +59,12 @@ export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModel
       if (!archived && r.length === 0) get<ThreadRow[]>("/api/threads?archived=true").then((a) => setInArchive(a.length)).catch(() => {});
     }).catch((e) => setErr(String(e.message)));
   }, [q, archived]);
-  const loadAis = useCallback(() => { get<{ ais: AI[] }>("/api/ais").then((r) => setAis(r.ais)).catch(() => setAis([])); }, []);
+  const loadAis = useCallback(() => {
+    get<{ ais: AI[] }>("/api/ais").then((r) => {
+      setAis(r.ais);
+      onCloudStatus?.(r.ais.some((a) => a.kind === "cloud" && a.ready !== false));
+    }).catch(() => setAis([]));
+  }, [onCloudStatus]);
   useEffect(() => { const t = setTimeout(loadList, q ? 200 : 0); return () => clearTimeout(t); },
     [loadList, panels.chat, panels.claude, panels.sessions]);
   useEffect(loadAis, [loadAis, aisVersion, panels.engine?.serving?.ready, panels.engine?.serving?.id, panels.claude?.logged_in, panels.claude?.cli]);
@@ -97,7 +103,7 @@ export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModel
   if (rows !== null && rows.length === 0 && ais === null && !q && !archived) {      // a fresh start: wait for the AI list
     return <section className="panel min-h-0 flex-1"><div className="m-auto text-mute">looking for AIs<span className="dots" /></div></section>;
   }
-  if (nothing) return <FirstRun panels={panels} onModels={onModels} onConnect={onConnect} onConnected={loadAis} />;
+  if (nothing) return <FirstRun panels={panels} onModels={onModels} onConnect={onConnect} onConnected={loadAis} onBrief={onBrief} />;
 
   return (
     <section className="panel min-h-0 flex-1" style={{ flexDirection: "row" }} data-testid="chat-space">
@@ -421,10 +427,11 @@ function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, pic
   );
 }
 
-/** A fresh install (D39): nothing to talk to yet. Install the model that fits this computer best and start, or connect
- *  an AI the user already has. The app's own helpers (llama.cpp, the search model) arrive by themselves underneath. */
-function FirstRun({ panels, onModels, onConnect, onConnected }: {
+/** A fresh install (D39, D51): local-AI-first two-card choice (Fast & Light vs Higher Quality) beside
+ *  step 2 (Drop your documents), with optional cloud AIs tucked into a quiet disclosure below. */
+function FirstRun({ panels, onModels, onConnect, onConnected, onBrief }: {
   panels: Panels; onModels: () => void; onConnect: (s: ConnectSection) => void; onConnected: () => void;
+  onBrief?: (job: import("../types").BriefJob) => void;
 }) {
   const [eng, setEng] = useState<EngineState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -433,21 +440,27 @@ function FirstRun({ panels, onModels, onConnect, onConnected }: {
   useEffect(() => { get<EngineState>("/api/engine").then(setEng).catch(() => setEng(null)); }, [panels.engine]);
   const setup = eng?.setup;
   useEffect(() => { if (setup?.error) setBusy(null); }, [setup?.error]);     // a failed setup can be tried again
-  // when the model is up, the AI list changes and the chat space opens a first chat with it (see ChatSpace)
 
   const models = (eng?.catalog ?? []).filter((m) => !(m as any).micro);
   const order = { fits: 0, tight: 1, "too big": 2 } as const;
-  // U2 (D47): start with the starter model, small enough to be answering in minutes; the best fit for this computer
-  // (the largest that fits in a reasonable download) is offered as the upgrade for later
   const fits = models.filter((m) => m.fit === "fits");
-  const best = [...fits].filter((m) => m.size <= 8e9).sort((a, b) => b.size - a.size)[0]
+  // Card 1 (Fast & Light): the starter ~2.7 GB model that runs smoothly on 8 GB laptops.
+  const fast = models.find((m) => m.starter && m.fit !== "too big")
     ?? [...fits].sort((a, b) => a.size - b.size)[0]
     ?? [...models].filter((m) => m.fit === "tight").sort((a, b) => a.size - b.size)[0];
-  const starter = models.find((m) => m.starter && m.fit !== "too big");
-  const rec = starter ?? best;
-  const later = best && rec && best.id !== rec.id && best.size > rec.size ? best : null;
-  const others = models.filter((m) => m !== rec).sort((a, b) => order[a.fit] - order[b.fit] || a.size - b.size).slice(0, 4);
+  // Card 2 (Higher Quality): strongest model strictly larger than Fast & Light (<= 8.5 GB), preferring fits -> tight -> too big.
+  const larger = models.filter((m) => m.id !== fast?.id && m.size > (fast?.size ?? 0) && m.size <= 8.5e9);
+  const strong = [...larger].filter((m) => m.fit === "fits").sort((a, b) => b.size - a.size)[0]
+    ?? [...larger].filter((m) => m.fit === "tight").sort((a, b) => a.size - b.size)[0]
+    ?? [...larger].sort((a, b) => a.size - b.size)[0]
+    ?? null;
+  const shownIds = new Set([fast?.id, strong?.id].filter(Boolean));
+  const others = models.filter((m) => !shownIds.has(m.id)).sort((a, b) => order[a.fit] - order[b.fit] || a.size - b.size).slice(0, 4);
   const hw = eng?.hardware;
+  const dlMins = (bytes: number) => {
+    const mins = Math.max(1, Math.round((bytes / 1e9) * 0.8)); // rough ~150 Mbps home wifi estimate
+    return mins <= 1 ? "~1–2 min" : `~${mins}–${mins + 2} min`;
+  };
   const go = async (m: EngineModel) => {
     setErr(null); setBusy(m.id);
     try { await post("/api/engine/setup", { model: m.id }); } catch (e) { setErr(String((e as Error).message)); setBusy(null); }
@@ -459,7 +472,6 @@ function FirstRun({ panels, onModels, onConnect, onConnected }: {
     onConnected();
   };
   const job = (k: string) => eng?.jobs?.[k];
-  // time left at the speed so far (U2): "about 3 min left"
   const eta = (k: string) => {
     const j = job(k);
     if (!j || !j.total || !j.done || !j.started) return "";
@@ -470,51 +482,78 @@ function FirstRun({ panels, onModels, onConnect, onConnected }: {
   const pct = (k: string) => { const j = job(k); return j && j.total ? Math.round((j.done / j.total) * 100) : 0; };
   const s = panels.semantic;
   const step = setup && !setup.error && setup.step !== "ready" ? setup : null;
+  const activeModel = models.find((m) => m.id === step?.model);
 
   return (
     <section className="panel min-h-0 flex-1" data-testid="first-run">
-      <div className="panel-head"><span className="tab">Start</span><span className="normal-case tracking-normal text-mute">nothing installed yet</span></div>
-      <div className="panel-body flex flex-col gap-5 px-6 py-6">
+      <div className="panel-head"><span className="tab">Start</span><span className="normal-case tracking-normal text-mute">private local AI · runs on this computer</span></div>
+      <div className="panel-body flex flex-col gap-5 px-6 py-5">
         <div>
-          <h1 className="display m-0 text-[28px] normal-case tracking-[.06em] text-ink">Give Sage a mind, then say hello.</h1>
-          <p className="copy mt-2 max-w-[640px] text-[14.5px] text-ink/80">Two steps, about five minutes: pick an AI, and give it your documents
-            while it gets ready. Then ask it about them.</p>
+          <h1 className="display m-0 text-[26px] normal-case tracking-[.06em] text-ink">Start your local AI, then drop a document.</h1>
+          <p className="copy mt-1.5 max-w-[680px] text-[14px] text-ink/80">Free, private, and offline — nothing you ask or summarize leaves this computer. Drop your first PDF, slides, or memo on the right while the model downloads.</p>
           {hw && <p className="copy m-0 mt-1 text-[12px] text-mute" title="what the models below are rated for">
-            This computer: {({ windows: "Windows", darwin: "macOS", macos: "macOS", linux: "Linux" } as Record<string, string>)[hw.os] ?? hw.os} · {Math.round(hw.ram_gb)} GB memory · {hw.gpu ? `${hw.gpu.name.replace(/^NVIDIA GeForce |^AMD Radeon\(TM\) /, "")}, ${hw.gpu.vram_gb} GB` : "no graphics card: models run on the processor"}</p>}
+            This computer: {({ windows: "Windows", darwin: "macOS", macos: "macOS", linux: "Linux" } as Record<string, string>)[hw.os] ?? hw.os} · {Math.round(hw.ram_gb)} GB memory · {hw.gpu ? `${hw.gpu.name.replace(/^NVIDIA GeForce |^AMD Radeon\(TM\) /, "")}, ${hw.gpu.vram_gb} GB` : "no dedicated graphics card (runs on memory)"}</p>}
         </div>
         {setup?.error && <div className="border border-amber/50 px-3 py-2 text-[12.5px] text-amber">Setup stopped: {setup.error}</div>}
-        {/* both steps side by side, so step 2 is in view on a 1366×768 laptop (O0/U2 polish) */}
-        <div className="grid items-start gap-5 lg:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-2">
+
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+          {/* Step 1: Two-card local micro-model choice */}
+          <div className="flex min-w-0 flex-col gap-3">
+            <h2 className="display m-0 text-[13px] tracking-[.12em] text-ink">1 · CHOOSE YOUR LOCAL MODEL</h2>
             {step ? (
-          <div className="border border-cyan bg-cyan/5 p-4" role="status">
-            <div className="display text-[18px] tracking-[.06em] text-ink">Setting up {rec && step.model === rec.id ? rec.label : step.model}…</div>
-            <div className="copy mt-2 text-[13px] text-ink/80">
-              {step.step === "engine" && <>Getting llama.cpp, the program that runs models: <Num className="text-[14px]">{pct("binary")}</Num>%{eta("binary")}</>}
-              {step.step === "model" && <>Downloading the model: <Num className="text-[14px]">{pct(`model:${step.model}`)}</Num>% of {Math.round((job(`model:${step.model}`)?.total ?? 0) / 1e9 * 10) / 10} GB{eta(`model:${step.model}`)}</>}
-              {(step.step === "start" || step.step === "loading") && <>Loading it into memory; your first chat opens when it's ready.</>}
-            </div>
-          </div>
-            ) : rec ? (
-              <div className="relative border border-cyan bg-cyan/5 p-4 shadow-[0_0_28px_rgba(61,255,139,.12)]">
-                <span className="display absolute -top-2.5 left-3 bg-cyan px-2 text-[11px] tracking-[.18em] text-void">{rec.starter ? "1 · QUICK START" : "1 · BEST FIT FOR THIS COMPUTER"}</span>
-                <div className="display mt-1 text-[22px] tracking-[.06em] text-ink">{rec.label}</div>
-                <p className="copy mb-3 mt-1 text-[13.5px] text-ink/80">{rec.starter ? "Ready in a few minutes. Good for everyday questions about your documents. " : goodFor(rec.note) ? `${goodFor(rec.note)}. ` : ""}Runs on this computer, free; nothing you ask leaves it.</p>
-                <div className="mb-3 flex gap-5 text-[11px] text-mute">
-                  <span><Num className="block text-[18px]">{(rec.size / 1e9).toFixed(1)}</Num>GB download</span>
-                  <span><Num className="block text-[18px]">{rec.need_gb}</Num>GB of memory</span>
+              <div className="border border-cyan bg-cyan/5 p-4" role="status">
+                <div className="display text-[18px] tracking-[.06em] text-ink">Setting up {activeModel ? activeModel.label : step.model}…</div>
+                <div className="copy mt-2 text-[13px] text-ink/80">
+                  {step.step === "engine" && <>Getting llama.cpp, the local AI engine: <Num className="text-[14px]">{pct("binary")}</Num>%{eta("binary")}</>}
+                  {step.step === "model" && <>Downloading the model: <Num className="text-[14px]">{pct(`model:${step.model}`)}</Num>% of {Math.round((job(`model:${step.model}`)?.total ?? 0) / 1e9 * 10) / 10} GB{eta(`model:${step.model}`)}</>}
+                  {(step.step === "start" || step.step === "loading") && <>Loading it into memory; your workspace opens as soon as it's ready.</>}
                 </div>
-                <button className="chip h-8 px-4 font-semibold" style={SOLID} disabled={!!busy} onClick={() => go(rec)}>INSTALL AND START →</button>
-                <p className="copy mb-0 mt-3 text-[12.5px] text-ink/75">No download? <button className="text-cyan underline underline-offset-2" onClick={() => onConnect("gemini")}>Use Gemini instead</button>: free
-                  with a Google account, ready in a minute; your questions go to Google.</p>
-                {later && <p className="copy mb-0 mt-1.5 text-[12px] text-mute">Later, for better answers: {later.label} ({(later.size / 1e9).toFixed(1)} GB), in MODELS.</p>}
               </div>
-            ) : <p className="copy text-mute">{eng ? "No model in the catalog fits this computer; use an AI you already have, below." : "Looking at this computer…"}</p>}
+            ) : fast ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {/* Card A: Fast & Light */}
+                <div className="relative flex flex-col border border-cyan bg-cyan/5 p-4 pt-5 shadow-[0_0_24px_rgba(61,255,139,.10)]">
+                  <span className="display absolute -top-2.5 left-3 whitespace-nowrap bg-cyan px-2 text-[10.5px] tracking-[.16em] text-void">FAST &amp; LIGHT</span>
+                  <div className="display mt-0.5 text-[19px] tracking-[.05em] text-ink">{fast.label}</div>
+                  <p className="copy mb-3 mt-1 flex-1 text-[12.5px] leading-snug text-ink/80">Quick download and snappy summaries on any 8 GB+ laptop. Great for Quick Briefs and Q&amp;A.</p>
+                  <div className="mb-3 flex gap-4 text-[11px] text-mute">
+                    <span><Num className="block text-[16px]">{(fast.size / 1e9).toFixed(1)}</Num>GB · {dlMins(fast.size)}</span>
+                    <span><Num className="block text-[16px]">{fast.need_gb}</Num>GB RAM</span>
+                  </div>
+                  <button className="chip h-8 w-full justify-center font-semibold" style={SOLID} disabled={!!busy} onClick={() => go(fast)}>
+                    INSTALL &amp; START →
+                  </button>
+                </div>
+
+                {/* Card B: Higher Quality */}
+                {strong && (
+                  <div className={`relative flex flex-col border p-4 pt-5 ${strong.fit === "fits" ? "border-cyan/45 bg-void/40" : "border-cyan/20 bg-void/25 opacity-85"}`}>
+                    <span className={`display absolute -top-2.5 left-3 whitespace-nowrap px-2 text-[10.5px] tracking-[.16em] ${strong.fit === "fits" ? "border border-cyan/50 bg-void text-cyan" : "border border-amber/50 bg-void text-amber"}`}>
+                      {strong.fit === "fits" ? "HIGHER QUALITY" : strong.fit === "tight" ? "TIGHT FIT" : "NEEDS MORE RAM"}
+                    </span>
+                    <div className="display mt-0.5 text-[19px] tracking-[.05em] text-ink">{strong.label}</div>
+                    <p className="copy mb-3 mt-1 flex-1 text-[12.5px] leading-snug text-ink/75">
+                      {strong.fit === "too big"
+                        ? `Needs ~${strong.need_gb} GB memory; too large for this machine. Pick Fast & Light on the left.`
+                        : "Richer reasoning and deeper summaries for dense filings, case studies, and textbooks."}
+                    </p>
+                    <div className="mb-3 flex gap-4 text-[11px] text-mute">
+                      <span><Num className="block text-[16px]">{(strong.size / 1e9).toFixed(1)}</Num>GB · {dlMins(strong.size)}</span>
+                      <span><Num className="block text-[16px]">{strong.need_gb}</Num>GB RAM</span>
+                    </div>
+                    <button className="chip h-8 w-full justify-center" disabled={!!busy || strong.fit === "too big"} onClick={() => go(strong)}>
+                      {strong.fit === "too big" ? "TOO BIG HERE" : "INSTALL & START →"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : <p className="copy text-mute">{eng ? "No model in the catalog fits this computer; connect an optional cloud AI below." : "Checking this computer's memory…"}</p>}
+
             {!step && others.length > 0 && (
               <details className="group">
-                <summary className="cursor-pointer list-none text-[12px] text-cyan/80 hover:text-cyan"><span className="inline-block transition-transform group-open:rotate-90">▸</span> Other models for this computer ({others.length})</summary>
+                <summary className="cursor-pointer list-none text-[12px] text-cyan/80 hover:text-cyan"><span className="inline-block transition-transform group-open:rotate-90">▸</span> More local models ({others.length})</summary>
                 <div className="mt-1">
-              {others.map((m) => (
+                  {others.map((m) => (
                     <div key={m.id} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 border-b border-cyan/10 py-1.5">
                       <span className="copy truncate text-[13px] text-ink">{m.label}</span>
                       <span className={`row-span-2 text-[10.5px] uppercase tracking-[.1em] ${m.fit === "fits" ? "text-cyan" : m.fit === "tight" ? "text-amber" : "text-mute"}`}>{fitWords(m.fit)}</span>
@@ -527,29 +566,35 @@ function FirstRun({ panels, onModels, onConnect, onConnected }: {
               </details>
             )}
           </div>
+
+          {/* Step 2: Drop your documents while downloading */}
           <div className="flex min-w-0 flex-col gap-2">
-            <h2 className="display m-0 text-[14px] text-ink">2 · Give it your documents <span className="normal-case tracking-normal text-mute">{step ? "while it gets ready" : "now or later"}</span></h2>
-            <AddDocs />
-            <p className="copy m-0 text-[12px] text-mute">They stay on this computer. Sage reads them so its answers come from your own work, and shows where each
-              answer came from.</p>
+            <h2 className="display m-0 text-[13px] tracking-[.12em] text-ink">2 · DROP YOUR DOCUMENTS <span className="normal-case tracking-normal text-mute">{step ? "while it downloads" : "now or later"}</span></h2>
+            <AddDocs onBrief={onBrief} />
+            <p className="copy m-0 text-[12px] text-mute">Your originals are never modified. Once your local model is ready, click <b>SUMMARIZE</b> for a cited Quick Brief or ask anything about them.</p>
           </div>
         </div>
-        <div>
-          <div className="kicker"><span>Or use an AI you already have</span><span>instead of step 1</span></div>
-          <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(190px,1fr))]">
-            <Connect dot="bg-orange" name="Claude Code" detail="sign in with your Claude plan" onClick={() => onConnect("claude")} />
-            <Connect dot="bg-[#7cc8ff]" name="ChatGPT" detail="paste an OpenAI API key" onClick={() => onConnect("openai")} />
+
+        {/* Optional Cloud AIs — quietly folded away to keep Local AI front and center */}
+        <details className="group border-t border-dashed border-cyan/15 pt-3">
+          <summary className="copy cursor-pointer list-none text-[12.5px] text-mute hover:text-cyan">
+            <span className="inline-block transition-transform group-open:rotate-90">▸</span> Optional: prefer a cloud AI or Ollama instead? (Gemini, ChatGPT, Claude Code, Ollama)
+          </summary>
+          <div className="mt-2.5 grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(190px,1fr))]">
             <Connect dot="bg-[#c79bff]" name="Gemini" detail="paste a Google AI key (free tier)" onClick={() => onConnect("gemini")} />
+            <Connect dot="bg-[#7cc8ff]" name="ChatGPT" detail="paste an OpenAI API key" onClick={() => onConnect("openai")} />
+            <Connect dot="bg-orange" name="Claude Code" detail="sign in with your Claude plan" onClick={() => onConnect("claude")} />
             <Connect dot="bg-cyan" name="Ollama" detail="running here? found automatically" onClick={ollama} />
           </div>
           {note && <p className="copy mt-2 text-[12.5px] text-amber">{note}</p>}
           {err && <p className="mt-2 text-[12.5px] text-red">{err}</p>}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-dashed border-cyan/15 pt-3 text-[11.5px] text-mute">
+        </details>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-dashed border-cyan/15 pt-2.5 text-[11.5px] text-mute">
           <span className="display tracking-[.18em]">GETTING SAGE READY</span>
-          <span>llama.cpp {eng?.binary ? "✓" : job("binary") ? <><Num className="text-[13px]">{pct("binary")}</Num>%</> : "…"}</span>
-          <span>search model {s?.installed ? "✓" : s?.download ? <><Num className="text-[13px]">{s.download.total ? Math.round((s.download.done / s.download.total) * 100) : 0}</Num>%</> : "…"}</span>
-          {!s?.installed && <span>search works by words until it's done</span>}
+          <span>local engine {eng?.binary ? "✓" : job("binary") ? <><Num className="text-[13px]">{pct("binary")}</Num>%</> : "…"}</span>
+          <span>smart search {s?.installed ? "✓" : s?.download ? <><Num className="text-[13px]">{s.download.total ? Math.round((s.download.done / s.download.total) * 100) : 0}</Num>%</> : "…"}</span>
+          {!s?.installed && <span>word search works while smart search downloads</span>}
         </div>
       </div>
     </section>

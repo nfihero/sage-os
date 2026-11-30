@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sage OS — Private Local AI for Your Documents</title>
+  <meta name="description" content="Download Sage OS for Windows and Apple Silicon Mac. Private local AI that summarizes your PDFs, lecture slides, and filings with exact page citations — offline on your own computer." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Doto:wght@600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --void: #030b06;
+      --panel: #06140c;
+      --line: rgba(61, 255, 139, 0.25);
+      --line-hi: rgba(61, 255, 139, 0.65);
+      --cyan: #3dff8b;
+      --amber: #ffb84d;
+      --ink: #e4f7ec;
+      --mute: #88a895;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; background: var(--void); color: var(--ink);
+      font-family: "Inter", system-ui, -apple-system, sans-serif; line-height: 1.55;
+      background-image: radial-gradient(circle at 50% -10%, rgba(61, 255, 139, 0.12), transparent 55%);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 32px 20px 72px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); padding-bottom: 16px; margin-bottom: 40px; }
+    .wordmark { font-family: "Rajdhani", sans-serif; font-weight: 700; font-size: 22px; letter-spacing: 0.22em; color: var(--cyan); text-shadow: 0 0 18px rgba(61, 255, 139, 0.4); }
+    .wordmark .slash { color: var(--amber); margin: 0 2px; }
+    .badge { font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--cyan); border: 1px solid var(--line); padding: 4px 10px; background: rgba(61, 255, 139, 0.06); }
+    h1 { font-family: "Rajdhani", sans-serif; font-weight: 700; font-size: clamp(32px, 5vw, 48px); line-height: 1.05; letter-spacing: 0.03em; margin: 0 0 14px; }
+    .glow { color: var(--cyan); text-shadow: 0 0 24px rgba(61, 255, 139, 0.35); }
+    .lead { font-size: 16.5px; color: rgba(228, 247, 236, 0.85); max-width: 680px; margin: 0 0 28px; }
+    .panel { border: 1px solid var(--line); background: var(--panel); margin-bottom: 24px; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding: 0 14px 0 0; }
+    .tab { font-family: "Rajdhani", sans-serif; font-weight: 700; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; background: var(--cyan); color: var(--void); padding: 6px 14px; }
+    .panel-meta { font-family: "JetBrains Mono", monospace; font-size: 11.5px; color: var(--mute); }
+    .panel-body { padding: 22px; }
+    .os-switch { display: inline-flex; border: 1px solid var(--line); margin-bottom: 18px; }
+    .os-btn {
+      background: transparent; color: var(--mute); border: 0; padding: 8px 16px; cursor: pointer;
+      font-family: "Rajdhani", sans-serif; font-weight: 700; font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase;
+    }
+    .os-btn.active { background: rgba(61, 255, 139, 0.16); color: var(--cyan); }
+    .dl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 18px; }
+    .cta {
+      display: inline-flex; align-items: center; gap: 10px; text-decoration: none;
+      background: var(--cyan); color: var(--void); font-family: "Rajdhani", sans-serif; font-weight: 700;
+      font-size: 16px; letter-spacing: 0.12em; text-transform: uppercase; padding: 12px 24px;
+      box-shadow: 0 0 26px rgba(61, 255, 139, 0.25); transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+    .cta:hover { opacity: 0.92; transform: translateY(-1px); }
+    .dl-info { font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--mute); }
+    .dl-info b { color: var(--ink); }
+    .steps { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 14px; }
+    .steps li { display: grid; grid-template-columns: 30px 1fr; gap: 12px; align-items: start; border-left: 2px solid var(--line); padding-left: 14px; }
+    .num { font-family: "Doto", monospace; font-size: 22px; line-height: 1; color: var(--cyan); }
+    .step-title { font-weight: 600; color: var(--ink); display: block; margin-bottom: 2px; }
+    .step-body { font-size: 13.5px; color: rgba(228, 247, 236, 0.78); }
+    .cmd-box {
+      margin-top: 8px; display: flex; align-items: center; gap: 8px; background: var(--void);
+      border: 1px solid var(--line); padding: 8px 10px; font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--cyan);
+    }
+    .cmd-box code { flex: 1; overflow-x: auto; white-space: nowrap; }
+    .copy-btn {
+      background: transparent; color: var(--cyan); border: 1px solid var(--line-hi); padding: 4px 10px;
+      font-family: "Rajdhani", sans-serif; font-weight: 700; font-size: 11px; letter-spacing: 0.14em; cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(61, 255, 139, 0.14); }
+    .note { border: 1px solid rgba(255, 184, 77, 0.45); background: rgba(255, 184, 77, 0.06); padding: 12px 14px; font-size: 13px; color: #ffd799; margin-top: 16px; }
+    .pillars { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 24px; }
+    .pillar { border: 1px solid var(--line); background: rgba(6, 20, 12, 0.75); padding: 16px; }
+    .pillar h3 { font-family: "Rajdhani", sans-serif; font-size: 15px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cyan); margin: 0 0 6px; }
+    .pillar p { margin: 0; font-size: 13.5px; color: rgba(228, 247, 236, 0.8); }
+    .checklist { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+    .checklist li { display: flex; gap: 10px; font-size: 14px; color: rgba(228, 247, 236, 0.88); }
+    .checklist .tick { color: var(--cyan); font-family: "JetBrains Mono", monospace; }
+    footer { margin-top: 36px; border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--mute); }
+    footer a { color: var(--cyan); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="wordmark">SAGE<span class="slash">//</span>OS</div>
+      <div class="badge" id="ver-badge">Wave 1 Tester Beta</div>
+    </header>
+
+    <h1>Private local AI for <span class="glow">your documents</span>.</h1>
+    <p class="lead">
+      Drop in PDFs, lecture slides, spreadsheets, or financial filings and get fast, page-cited summaries and answers —
+      running offline on your own laptop with zero subscription and zero account.
+    </p>
+
+    <div class="pillars">
+      <div class="pillar">
+        <h3>100% Local &amp; Free</h3>
+        <p>Runs compact micro-models directly on your Mac or Windows PC. Nothing you drop or ask leaves your computer.</p>
+      </div>
+      <div class="pillar">
+        <h3>Quick Brief + Deep Digest</h3>
+        <p>Get a 30-second Executive Brief, Study Guide, or Financial summary on drop — or digest full textbooks chapter by chapter.</p>
+      </div>
+      <div class="pillar">
+        <h3>Cited &amp; Reversible</h3>
+        <p>Every brief cites page numbers, chat shows what it read, and saving to your Bookshelf has byte-exact undo.</p>
+      </div>
+    </div>
+
+    <!-- Download Panel -->
+    <section class="panel" aria-label="Download Sage OS">
+      <div class="panel-head">
+        <span class="tab">DOWNLOAD</span>
+        <span class="panel-meta" id="release-meta">Checking latest release…</span>
+      </div>
+      <div class="panel-body">
+        <div class="os-switch" role="tablist" aria-label="Choose your computer">
+          <button class="os-btn" id="btn-mac" role="tab" onclick="pickOS('mac')">Mac (Apple Silicon)</button>
+          <button class="os-btn" id="btn-win" role="tab" onclick="pickOS('win')">Windows (64-bit)</button>
+        </div>
+
+        <div class="dl-row">
+          <a class="cta" id="dl-link" href="https://github.com/nfihero/sage-os/releases/latest">
+            <span id="dl-label">Download Sage OS</span> →
+          </a>
+          <div class="dl-info" id="dl-info">
+            Needs macOS 11+ (M1 or newer) or Windows 10/11 64-bit · 8 GB+ RAM recommended
+          </div>
+        </div>
+
+        <!-- macOS install steps -->
+        <div id="steps-mac" class="hidden">
+          <ol class="steps">
+            <li>
+              <span class="num">1</span>
+              <div>
+                <span class="step-title">Install the app</span>
+                <span class="step-body">Open the downloaded <code>.dmg</code> and drag <b>Sage OS</b> into <b>Applications</b>.</span>
+              </div>
+            </li>
+            <li>
+              <span class="num">2</span>
+              <div>
+                <span class="step-title">Allow the beta build (first time only)</span>
+                <span class="step-body">Open <b>Sage OS</b>. Because this early tester build isn't Apple-notarized yet, macOS may pause it: open <b>System Settings → Privacy &amp; Security</b>, scroll down, and click <b>Open Anyway</b>.</span>
+              </div>
+            </li>
+            <li>
+              <span class="num">3</span>
+              <div>
+                <span class="step-title">If macOS says the app is "damaged"</span>
+                <span class="step-body">Open Terminal, run this once to clear Apple's download quarantine flag, then open Sage OS again:</span>
+                <div class="cmd-box">
+                  <code id="xattr-cmd">xattr -dr com.apple.quarantine "/Applications/Sage OS.app"</code>
+                  <button class="copy-btn" onclick="copyCmd('xattr-cmd', this)">COPY</button>
+                </div>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <!-- Windows install steps -->
+        <div id="steps-win" class="hidden">
+          <ol class="steps">
+            <li>
+              <span class="num">1</span>
+              <div>
+                <span class="step-title">Run the installer</span>
+                <span class="step-body">Double-click the downloaded <code>.exe</code>. It installs for your user only — no administrator password needed.</span>
+              </div>
+            </li>
+            <li>
+              <span class="num">2</span>
+              <div>
+                <span class="step-title">Click past Windows SmartScreen (first time only)</span>
+                <span class="step-body">Because this tester build isn't signed with a paid certificate yet, Windows may say <i>Windows protected your PC</i>. Click <b>More info</b>, then <b>Run anyway</b>.</span>
+              </div>
+            </li>
+            <li>
+              <span class="num">3</span>
+              <div>
+                <span class="step-title">Open Sage OS from the Start menu</span>
+                <span class="step-body">Future updates arrive automatically inside the top bar and are cryptographically signed by this project.</span>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div class="note">
+          <b>Heads-up on Wave 1 beta:</b> Auto-updates are signed and keep all your notes and settings.
+          On first launch, Sage OS downloads your chosen local AI model (~2.7 GB for <i>Fast &amp; Light</i>) once — after that, everything runs offline.
+        </div>
+      </div>
+    </section>
+
+    <!-- 5-Minute Tester Checklist -->
+    <section class="panel" aria-label="5-minute tester checklist">
+      <div class="panel-head">
+        <span class="tab">5-MINUTE TESTER CHECKLIST</span>
+        <span class="panel-meta">what to try first</span>
+      </div>
+      <div class="panel-body">
+        <ul class="checklist">
+          <li><span class="tick">[1]</span><span>On the Start screen, pick <b>Fast &amp; Light</b> (~2.7 GB, works great on 8 GB laptops) or <b>Higher Quality</b> (16 GB+ laptops) and click <b>INSTALL &amp; START</b>.</span></li>
+          <li><span class="tick">[2]</span><span>While the model downloads, drop 1–2 real PDFs, lecture slides, or financial filings into <b>Step 2: Drop your documents</b>.</span></li>
+          <li><span class="tick">[3]</span><span>Click <b>SUMMARIZE</b> in the top bar (or right on your dropped file) and try <b>Executive Brief</b>, <b>Study Guide</b>, or <b>Financial / Filing</b>.</span></li>
+          <li><span class="tick">[4]</span><span>Click <b>SAVE TO BOOKSHELF</b>, then click <b>ASK A FOLLOW-UP</b> and check the <b>Reading</b> strip under the reply to see what Sage read.</span></li>
+          <li><span class="tick">[5]</span><span>Click <b>FEEDBACK / REPORT</b> in the top bar (you can copy or email it — it never includes your files or chats) to tell us what felt great or confusing.</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      <span>Sage OS · Local-first, private by design</span>
+      <span>
+        <a href="https://github.com/nfihero/sage-os/releases">All releases</a> ·
+        <a href="https://github.com/nfihero/sage-os">Source on GitHub</a>
+      </span>
+    </footer>
+  </div>
+
+  <script>
+    let currentOS = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "mac" : "win";
+    let releaseData = null;
+
+    function fmtMB(bytes) {
+      return bytes ? (bytes / (1024 * 1024)).toFixed(0) + " MB" : "";
+    }
+
+    function renderDownload() {
+      const macBtn = document.getElementById("btn-mac");
+      const winBtn = document.getElementById("btn-win");
+      macBtn.classList.toggle("active", currentOS === "mac");
+      winBtn.classList.toggle("active", currentOS === "win");
+      document.getElementById("steps-mac").classList.toggle("hidden", currentOS !== "mac");
+      document.getElementById("steps-win").classList.toggle("hidden", currentOS !== "win");
+
+      const link = document.getElementById("dl-link");
+      const label = document.getElementById("dl-label");
+      const info = document.getElementById("dl-info");
+
+      if (!releaseData) {
+        label.textContent = currentOS === "mac" ? "Download for Mac (Apple Silicon)" : "Download for Windows (64-bit)";
+        return;
+      }
+      const assets = releaseData.assets || [];
+      const asset = currentOS === "mac"
+        ? assets.find((a) => /\.dmg$/i.test(a.name))
+        : assets.find((a) => /setup\.exe$/i.test(a.name));
+
+      if (asset && typeof asset.browser_download_url === "string" && asset.browser_download_url.startsWith("https://github.com/nfihero/sage-os/")) {
+        link.href = asset.browser_download_url;
+        label.textContent = currentOS === "mac"
+          ? `Download for Mac (${releaseData.tag_name})`
+          : `Download for Windows (${releaseData.tag_name})`;
+        info.textContent = "";
+        const b = document.createElement("b");
+        b.textContent = asset.name;
+        info.appendChild(b);
+        info.appendChild(document.createTextNode(
+          ` · ${fmtMB(asset.size)} · ${currentOS === "mac" ? "Apple Silicon (M1+), macOS 11+" : "Windows 10 / 11, 64-bit"}`
+        ));
+      } else {
+        link.href = releaseData.html_url || "https://github.com/nfihero/sage-os/releases/latest";
+        label.textContent = `Open ${releaseData.tag_name} on GitHub`;
+      }
+    }
+
+    function pickOS(os) {
+      currentOS = os;
+      renderDownload();
+    }
+
+    function copyCmd(id, btn) {
+      const text = document.getElementById(id).textContent;
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = "COPIED ✓";
+        setTimeout(() => (btn.textContent = "COPY"), 1800);
+      });
+    }
+
+    renderDownload();
+    fetch("https://api.github.com/repos/nfihero/sage-os/releases/latest")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        releaseData = data;
+        document.getElementById("ver-badge").textContent = `Beta ${data.tag_name}`;
+        const dt = data.published_at ? new Date(data.published_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+        document.getElementById("release-meta").textContent = `Latest: ${data.tag_name}${dt ? " · " + dt : ""}`;
+        renderDownload();
+      })
+      .catch(() => {
+        document.getElementById("release-meta").textContent = "Download from GitHub Releases";
+      });
+  </script>
+</body>
+</html>

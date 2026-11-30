@@ -294,13 +294,22 @@ export function SystemsStrip({ panels, onSystems }: { panels: Panels; onSystems:
   );
 }
 
-/** Start a chat with the local model on a question (search's "ask"). -> the new chat's id, or an error to show. */
-/** Enter in the search box: a new chat with the local model, asking it. -> the new chat's (thread's) id */
+/** Enter in the search box (or Quick Brief follow-up): start a chat with the running local model, or fall back to
+ *  the first ready connected AI if no local model is loaded. -> the new chat's (thread's) id */
 export async function askLocal(panels: Panels, text: string): Promise<{ id?: string; error?: string }> {
   const e = panels.engine?.serving;
-  if (!e?.ready) return { error: "Load a model first (MODELS), or connect a cloud AI." };
+  let body: { agent: string; provider?: string | null; model?: string | null } | null =
+    e?.ready ? { agent: "chat", provider: "engine", model: e.id } : null;
+  if (!body) {
+    try {
+      const { ais } = await get<{ ais: { agent: string; provider?: string | null; model?: string | null; ready?: boolean }[] }>("/api/ais");
+      const pick = ais.find((a) => a.ready !== false && a.agent === "chat") ?? ais.find((a) => a.ready !== false);
+      if (pick) body = { agent: pick.agent, provider: pick.provider ?? null, model: pick.model ?? null };
+    } catch { /* fall through */ }
+  }
+  if (!body) return { error: "Start a local model first in MODELS (or connect an AI in ⚙ SETTINGS)." };
   try {
-    const th = await post<{ id: string }>("/api/threads", { agent: "chat", provider: "engine", model: e.id });
+    const th = await post<{ id: string }>("/api/threads", body);
     await post(`/api/threads/${th.id}/send`, { text });
     return { id: th.id };
   } catch (err) {

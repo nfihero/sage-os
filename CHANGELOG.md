@@ -12,6 +12,36 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.35.0] — 2026-11-30
+
+Local-AI-first focus, Quick Brief document summarizer, clean Wave 1 tester surface, and download page (D51).
+**Gate: pytest + UI build clean; ready for v0.36.0 Local OCR before Wave 1 tester invites.**
+
+### Added
+- **Quick Brief document summarizer (`SUMMARIZE`):** fast, page-cited summaries for PDFs, Word docs, PowerPoint slides,
+  spreadsheets and text, tuned for local 3B–4B micro-models. Supports single-pass for short docs and page-aware
+  map-reduce for long filings/reports, with 3 one-click styles (**Executive Brief**, **Study Guide**, **Financial /
+  Filing**), thinking-tag stripping, live section progress, 1-click **Save to Bookshelf** (secret-screened, byte-exact
+  undo in History), **Ask a follow-up**, and Copy Markdown.
+- **Quick Brief on drop and in Sources:** dropping a file immediately offers 1-click Quick Brief, and scanned PDFs (no
+  selectable text) show an honest notice ahead of v0.36.0 offline OCR.
+- **Wave 1 tester download page (`site/index.html` + GitHub Pages workflow):** auto-detects Windows vs Apple Silicon
+  Mac, links straight to the latest GitHub Release installer, and includes 3 plain unsigned-install steps plus a
+  5-minute tester checklist.
+- **Copy Report** button inside **FEEDBACK / REPORT** for webmail testers (Gmail / Outlook web).
+- `?shot=brief` opens the Quick Brief modal for screenshots.
+
+### Changed
+- **Two-card local first-run:** Start screen offers **Fast & Light** (~2.7 GB) beside **Higher Quality** (largest
+  model fitting this machine, honestly labeled if tight/too big) with estimated download times; optional cloud AIs
+  (Gemini, ChatGPT, Claude Code, Ollama) fold into a quiet disclosure below.
+- **Clean Wave 1 tester surface:** Top bar highlights **SUMMARIZE**, **BOOKSHELF**, **INBOX**, **? GUIDE**, and
+  **FEEDBACK / REPORT**. `$ USAGE` appears in the top bar only when a cloud AI is connected (always reachable in
+  `⚙ SETTINGS` alongside optional Cloud AIs). *Your devices* is hidden from Settings until P2/P3 sync transfers data,
+  and *Systems* / Hermes stay hidden unless Hermes is connected.
+- **Aligned mission, guide and tour (`D51`):** `docs/MISSION.md`, `PRODUCT.md`, `docs/ROADMAP.md`, `README.md`, and
+  `? GUIDE` now reflect the narrowed local-AI-first Bookshelf + Quick Brief focus.
+
 ## [0.34.0] — 2026-10-18
 
 The AI picker redesigned (D50). **Gate: the owner's look.** pytest 380.

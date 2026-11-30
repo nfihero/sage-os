@@ -1,13 +1,15 @@
 # Sage OS
 
-`SAGE//OS` (*Semi-Autonomous Agent Ground Environment*) is a personal knowledge hub for people who use
-several AIs and keep notes in many places: a "Wikipedia for yourself" built from your own files, which
-every AI you talk to reads from, and which grows only with your approval (DECISIONS D22).
+`SAGE//OS` is a **private, local-AI-first document summarizer and cited Bookshelf** for students and white-collar
+knowledge workers (DECISIONS D51). Drop in PDFs, lecture slides, spreadsheets or financial filings to get fast,
+page-cited summaries and answers running offline on your own computer — and build a personal Bookshelf that never
+changes without your OK.
 
 ## Install
 
-**[Download the latest release](https://github.com/nfihero/sage-os/releases/latest)**: pick the file for your computer
-under *Assets*. No Python, Node or code needed; the app carries everything it runs.
+**[Download the latest release](https://github.com/nfihero/sage-os/releases/latest)** (or use the one-page download site
+once GitHub Pages is enabled): pick the file for your computer under *Assets*. No Python, Node or code needed; the app
+carries everything it runs.
 
 | Computer | Download | Needs |
 |---|---|---|
@@ -17,61 +19,63 @@ under *Assets*. No Python, Node or code needed; the app carries everything it ru
 **Windows**
 
 1. Run the `.exe`. It installs for your user only (no admin password).
-2. Windows may say *Windows protected your PC*, because the installer isn't signed with a paid certificate. Click
+2. Windows may say *Windows protected your PC*, because the installer isn't signed with a paid certificate yet. Click
    **More info → Run anyway**.
 3. Open **Sage OS** from the Start menu.
 
 **Mac**
 
 1. Open the `.dmg` and drag **Sage OS** into **Applications**.
-2. The first time, macOS may say it can't check the app for malware (it isn't notarized). Open
+2. The first time, macOS may say it can't check the app for malware (it isn't notarized yet). Open
    **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to Sage OS, and confirm.
    If it says the app is *damaged*, run this once in Terminal, then open it again:
    ```
    xattr -dr com.apple.quarantine "/Applications/Sage OS.app"
    ```
 
-**First run:** Sage OS starts empty, with a screen that recommends the model that fits your computer: **INSTALL AND
-START** downloads it and opens your first chat. Or connect an AI you already use (Claude Code, ChatGPT, Gemini,
-Ollama): **[how to connect each one](docs/CONNECT.md)**. A short guide explains the rest (**? GUIDE**). Then:
+**First run:** Sage OS starts on a clean two-card local AI setup — pick **Fast & Light** (~2.7 GB, runs smoothly on 8 GB
+laptops) or **Higher Quality** (larger model if your computer has room) and click **INSTALL & START**. While it
+downloads, drop your first PDFs, slides or filings into Step 2. Optional cloud AIs (Gemini, ChatGPT, Claude Code,
+Ollama) stay tucked inside **⚙ SETTINGS → Cloud AIs** ([how to connect each one](docs/CONNECT.md)). Then:
 
+- **Summarize in one click:** click **SUMMARIZE** (or the inline bar right after dropping a file) for a page-cited
+  **Executive Brief**, **Study Guide**, or **Financial / Filing** summary — short docs finish in one pass, long filings
+  use map-reduce so nothing gets cut off. Click **SAVE TO BOOKSHELF** (exact undo in History) or **ASK A FOLLOW-UP**.
+- **Deep Digest long textbooks:** open any long book in Bookshelf → Sources → **DIGEST INTO NOTES** for chapter-by-chapter
+  study notes reviewed in your Inbox.
 - **Add your documents:** BOOKSHELF → **+ ADD FILES** or **+ ADD A FOLDER** (or drop files onto it). Your originals
   are never changed.
-- **Every chat in one place:** the history on the left of the chat lists every conversation with every AI; the picker
-  above a chat hands the next reply to another AI, which reads the conversation so far.
-- **What each AI costs:** **$ USAGE** in the top bar shows tokens, spend, plan limits and the price list
-  ([details](docs/CONNECT.md#usage-limits-and-costs)).
-- **Search by meaning** sets itself up on first start (a small model, 334 MB, downloaded once).
+- **Search by meaning** sets itself up on first start (a small 334 MB model on your processor), and every chat reply
+  shows the notes and files it read in a visible **Reading** strip.
 
-**Something not working?** **REPORT A PROBLEM** in the top bar writes a report you read in full, then opens an email
-to send it with. It never includes your notes, documents, chats or keys.
-
-**Your devices:** ⚙ SETTINGS → *Your devices* pairs this computer with your others, directly over your own
-network with a one-time code: no account and no cloud. (Sharing chats and the Bookshelf between them comes next.)
-On Windows, allow Sage OS on private networks when asked.
+**Feedback or something broken?** Click **FEEDBACK / REPORT** in the top bar: read the full privacy-safe report (never
+includes your notes, documents, chats or keys), then **COPY REPORT** for webmail or **SAVE IT AND OPEN AN EMAIL**.
 
 **Updates:** when a new version is out, an amber **UPDATE** chip appears in the top bar. Click it to see what's new,
 then **Update and restart**. Updates are signed; anything not signed by this project is refused. Your notes and
 settings are kept.
 
-**Closing and quitting:** closing the window keeps Sage OS running in the tray (digests and agents carry on). To stop
-it, use **Quit Sage OS** in the tray menu. *Start at sign-in* is in the same menu.
+**Closing and quitting:** closing the window keeps Sage OS running in the tray (digests and local models carry on). To
+stop it, use **Quit Sage OS** in the tray menu. *Start at sign-in* is in the same menu.
 
 **Uninstall:** Windows: Settings → Apps → Sage OS → Uninstall. Mac: drag Sage OS from Applications to the Trash. Your
 data stays (see *Where your data lives* below) until you delete that folder yourself.
 
 ## What it does
 
+- **Quick Brief summarizer & clean local-first surface (v0.35.0, D51):** fast, page-cited document summaries tuned for
+  local 3B–4B micro-models (**Executive Brief**, **Study Guide**, **Financial / Filing**), map-reduce for long filings,
+  1-click Save to Bookshelf with byte-exact undo, two-card local model first-run, Wave 1 GitHub Pages download site
+  (`site/index.html`), and Copy Report in **FEEDBACK / REPORT**.
 - **For first-time users (v0.27.0, O0):** add documents from the app (files, a folder, or drag and drop); a quieter
-  top bar with a SETTINGS menu; plain words in the AI ACTIVITY screen, search, the systems strip and the model picker;
-  Claude's sign-in command with a COPY button.
-- **For first-time users (v0.26.0, O0 part one):** a guide in plain words (pick an AI, add your documents, approve what
-  it saves), one name for your notes (Bookshelf), "AI" instead of "agent" on screen, Hermes lights only once it's
-  connected.
-- **Report a problem (v0.25.0):** a report you read in full, saved and attached to an email.
-- **Connect and costs (v0.24.0):** step-by-step guides to connect each AI; OpenAI and Gemini keys are tested and kept
-  in the OS keychain; every reply's tokens and cost, Claude plan limits, API rate limits, and a dated price list you
-  can correct.
+  top bar with a SETTINGS menu; plain words in the AI ACTIVITY screen, search, and the model picker; Claude's sign-in
+  command with a COPY button.
+- **For first-time users (v0.26.0, O0 part one):** a guide in plain words, one name for your notes (Bookshelf), "AI"
+  instead of "agent" on screen, Hermes lights only once it's connected.
+- **Feedback & problem reports (v0.25.0, updated v0.35.0):** a report you read in full, copy for webmail, or save and
+  attach to an email.
+- **Optional cloud AIs & costs (v0.24.0):** step-by-step guides in `⚙ SETTINGS` to connect Gemini, ChatGPT, Claude Code
+  or Ollama; keys kept in the OS keychain; tokens, spend and limits shown when a cloud AI is connected.
 - **One chat space (v0.23.0):** every AI in one chat with one history: by day, searchable, pinned, archived; switch
   AI mid-chat and the new one carries on.
 - **Search by meaning (v0.21.0):** search finds notes and documents by what they mean, not only by their words, using
