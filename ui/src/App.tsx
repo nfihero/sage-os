@@ -134,7 +134,7 @@ export default function App() {
       {askErr && <div className="border border-amber/50 px-2 py-1 text-[12px] text-amber">{askErr} <button className="chip ml-1" onClick={() => setModels(true)}>MODELS</button></div>}
       <ChatSpace panels={panels} openId={chatOpen} onOpen={setChatOpen} onAnswering={setAnswering} onModels={() => setModels(true)}
         onConnect={(s) => setConnect(s ?? "any")} onUsage={() => setUsage(true)} onBrief={(job) => setBriefOpen({ id: job.id })}
-        onCloudStatus={setHasCloud} aisVersion={aisVersion} pickAsk={pickAsk} onPickDone={() => setPickAsk(false)} />
+        onOpenNote={openNote} onCloudStatus={setHasCloud} aisVersion={aisVersion} pickAsk={pickAsk} onPickDone={() => setPickAsk(false)} />
     </div>
   );
   const agentPanel = <AgentPanel agent={shown} answering={answering} panels={panels} lowPower={lowPower} onModels={() => setModels(true)}

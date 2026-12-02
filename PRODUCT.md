@@ -16,25 +16,25 @@ web
 
 ## Product Purpose
 
-**Private local AI that knows your documents.** Drop in PDFs, slide decks, spreadsheets, or filings → get fast, page-cited summaries (Quick Brief + chapter-by-chapter Deep Digest) and cited Q&A running offline on your own computer → save what matters to a personal Bookshelf that never changes without your OK and undoes byte for byte.
+**Private local AI hub that grows a cited Bookshelf from everything you read and ask.** Run any local model already on your computer (or download one in a click), drop in PDFs, slide decks, spreadsheets, or filings → get fast, page-cited summaries (Quick Brief + chapter-by-chapter Deep Digest) and cited Q&A offline → save what matters from any document or chat into a personal Bookshelf that never changes without your OK and undoes byte for byte.
 
 ## Positioning
 
-Local-AI-first, private, and verifiable. Compact micro-models run directly on your laptop with zero subscription and zero cloud uploads; Quick Brief cites exact page/slide numbers and saves with one click (and exact undo); optional cloud AIs (Gemini, ChatGPT, Claude Code) stay available inside Settings.
+Independent, local-AI-first, private, and verifiable. Manages its own updatable `llama.cpp` runtime and automatically finds local GGUF/Ollama models already on disk; Quick Brief cites exact page/slide numbers and any brief or chat saves into the growing Bookshelf with one click (secret-screened, exact undo); optional cloud AIs (Gemini, ChatGPT, Claude Code) stay available inside Settings.
 
 ## Operating Context
 
 - Open all day in a desktop window; closed to the tray, not quit.
-- Core loop: drop a document → run **Quick Brief** (Executive Brief / Study Guide / Financial) or **Deep Digest** → save to Bookshelf → search by meaning and ask follow-up questions with visible **Reading** citations.
+- Core loop: drop a document → run **Quick Brief** (Executive Brief / Study Guide / Financial) or **Deep Digest** → ask follow-up questions with any local or connected AI → save takeaways (**Save to Bookshelf**, K9) so your knowledge base compounds over time.
 - Shares the computer with games on gaming PCs; the local model steps aside when a game needs the GPU (G1).
 
 ## Capabilities and Constraints
 
-- Library & Summarizer: plain-markdown Bookshelf + source documents; meaning-based local search; **Quick Brief** map-reduce summarizer with 3 styles and page citations (D51); **Deep Digest** chapter-by-chapter textbook notes (K12); offline OCR (`S2`) landing in v0.36.0.
-- Local engine first: bundled `llama.cpp` with two-card first-run choice (*Fast & Light* vs *Higher Quality*); optional Cloud AIs (Gemini, ChatGPT, Claude Code, Ollama) tucked inside Settings.
-- Inbox & Undo: 1-click Save on Quick Briefs and Inbox review on Deep Digests / agent proposals; secret screening before disk; exact byte-for-byte undo in History.
+- Library & Summarizer: plain-markdown Bookshelf + source documents; meaning-based local search; **Quick Brief** map-reduce summarizer with 3 styles and page citations (D51); **Deep Digest** chapter-by-chapter textbook notes (K12); **Save Chat to Bookshelf** (`K9`, D52); offline OCR (`S2`) landing in v0.37.0.
+- Independent local engine: managed `llama.cpp` with visible build version & 1-click GitHub updates, two-card first-run choice (*Fast & Light* vs *Higher Quality*), automatic recursive discovery across LM Studio / Ollama / Hugging Face / Jan / GPT4All / Hermes + `+ ADD MODEL FOLDER` (D52); optional Cloud AIs (Gemini, ChatGPT, Claude Code, Ollama) tucked inside Settings.
+- Inbox & Undo: 1-click Save on Quick Briefs and chats; Inbox review on Deep Digests / agent proposals; secret screening before disk; exact byte-for-byte undo in History.
 - Desktop app with tray and signed auto-updates; phone layout works (375 px wide); keyboard shortcuts (Ctrl+K search).
-- Clean Wave 1 surface: Hermes, Systems, and unfinished device-sync UI stay hidden until applicable.
+- Clean independent hub surface: external Hermes sessions stay out of the chat rail (`CLEAN UP` bulk archive available), and Systems / unfinished device-sync UI stay hidden until applicable.
 
 ## Brand Commitments
 

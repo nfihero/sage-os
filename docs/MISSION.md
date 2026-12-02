@@ -2,26 +2,27 @@
 
 ## Mission
 
-**Private local AI that knows your documents.** Sage OS is a desktop app for Windows and Apple Silicon Mac: install
-it, drop in your PDFs, lecture slides, spreadsheets or financial filings, and get fast, page-cited summaries and answers
-running offline on your own computer — building a personal Bookshelf that never changes without your OK.
+**Private local AI hub that grows a cited Bookshelf from everything you read and ask.** Sage OS is an independent
+desktop app for Windows and Apple Silicon Mac: run any local model on your machine (or connect optional cloud AIs),
+drop in PDFs, lecture slides, spreadsheets or financial filings, get fast page-cited summaries and answers offline,
+and save what matters from any document or chat into a personal Bookshelf that never changes without your OK.
 
 ## The problem
 
 - Students and white-collar knowledge workers drown in dense PDFs, slide decks, textbooks and filings, while cloud AI
   chats start from zero every time and require uploading private or work documents to outside servers.
-- Switching between tools leaves notes, sources and takeaways scattered, with no easy way to verify where a claim or
-  number came from.
+- Local models, chats, notes, and documents end up scattered across LM Studio, Ollama, folders, and cloud tabs, with
+  no single hub that compounds them into one verifiable knowledge base.
 - Handing your knowledge base to an AI feels risky: what did it save or change, and can it be undone?
 
 ## What Sage OS is
 
 | Pillar | What it does for a person |
 |---|---|
-| **Local AI first, free & offline** | Compact micro-models run directly on your laptop (8 GB+ RAM, no GPU required, no account, no subscription). Optional cloud AIs (Gemini, ChatGPT, Claude Code) stay one click away in Settings. |
+| **Independent local AI hub** | Managed `llama.cpp` with visible build versions and 1-click updates, plus automatic discovery of models already on your PC (LM Studio, Ollama, Hugging Face, Jan, GPT4All, custom folders). Optional cloud AIs (Gemini, ChatGPT, Claude Code) stay one click away in Settings. |
 | **Two-speed document summarizer** | **Quick Brief** turns any dropped doc into a page-cited *Executive Brief*, *Study Guide*, or *Financial / Filing* brief in seconds to minutes (map-reduce for long docs). **Deep Digest** turns entire textbooks into chapter-by-chapter study notes. |
-| **Cited Bookshelf** | Every Quick Brief cites page/slide numbers and saves to your Bookshelf in one click; chat searches notes and documents by meaning and shows every source it read in a visible *Reading* strip. |
-| **You stay in charge** | Nothing enters your Bookshelf without your OK (1-click Save on Quick Briefs; Inbox review for Deep Digests and AI proposals), secret screening guards writes, and every change can be undone byte for byte. |
+| **Growing cited Bookshelf** | Every Quick Brief and chat (**Save to Bookshelf**, K9) compounds into one personal markdown Bookshelf; search works by meaning and every chat reply shows the sources it read in a visible *Reading* strip. |
+| **You stay in charge** | Nothing enters your Bookshelf without your OK (1-click Save on Quick Briefs & chats; Inbox review for Deep Digests and AI proposals), secret screening guards writes, and every change can be undone byte for byte. |
 | **Plain files you own** | Notes live as plain markdown on your computer; originals are never modified. |
 
 ## Who it's for

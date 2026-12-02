@@ -123,14 +123,180 @@ class Job:
                 "error": self.error, "started": self.started}
 
 
+SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})$", re.I)
+BUILD_TAG_RE = re.compile(r"(?:\b|[_-])b(\d{3,6})\b", re.I)
+LLAMACPP_NUM_RE = re.compile(r"llamacpp[^0-9]*(\d{3,6})", re.I)
+VERSION_OUT_RE = re.compile(r"version:\s*(\d{3,6})\b", re.I)
+_VERSION_CACHE: dict[tuple[str, float], str | None] = {}
+SKIP_WALK_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".Trash", "blobs"}
+
+
+def _build_num(text: str) -> int | None:
+    """Extract numeric llama.cpp build number from a tag/path like 'b5312' or 'llamacpp-cuda-10964'."""
+    if not text:
+        return None
+    m = BUILD_TAG_RE.search(text) or LLAMACPP_NUM_RE.search(text)
+    return int(m.group(1)) if m else None
+
+
+def _newest_binary(bin_dir: Path) -> Path | None:
+    """Pick the llama-server executable with the highest numeric build number under bin_dir."""
+    if not bin_dir.is_dir():
+        return None
+    found = [p for p in bin_dir.rglob(EXE) if p.is_file()]
+    if not found:
+        return None
+
+    def key(p: Path) -> tuple[int, float]:
+        try:
+            rel = str(p.relative_to(bin_dir))
+        except ValueError:
+            rel = str(p)
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            mt = 0.0
+        return (_build_num(rel) or 0, mt)
+
+    return max(found, key=key)
+
+
+def _probe_version(binary: Path) -> str | None:
+    """Best-effort llama.cpp version tag ('b5312') from folder name or `llama-server --version`."""
+    num = _build_num(str(binary.parent))
+    if num:
+        return f"b{num}"
+    try:
+        mt = binary.stat().st_mtime
+    except OSError:
+        return None
+    ck = (str(binary), mt)
+    if ck in _VERSION_CACHE:
+        return _VERSION_CACHE[ck]
+    ver = None
+    try:
+        r = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=3, creationflags=NO_WINDOW)
+        out = (r.stdout or "") + "\n" + (r.stderr or "")
+        m = VERSION_OUT_RE.search(out) or BUILD_TAG_RE.search(out)
+        if m:
+            ver = f"b{m.group(1)}"
+    except Exception:                          # noqa: BLE001 -- e.g. fake test binary or permissions
+        ver = None
+    _VERSION_CACHE[ck] = ver
+    return ver
+
+
+def _is_gguf(path: Path) -> bool:
+    """True when `path` starts with the 4-byte GGUF magic header."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"GGUF"
+    except OSError:
+        return False
+
+
+def common_model_dirs(hermes_home: Path | None = None) -> list[tuple[str, Path]]:
+    """Well-known folders where local AI tools store GGUF models on Windows, macOS and Linux."""
+    if os.environ.get("SAGE_OS_NO_COMMON_MODELS") == "1":
+        return []
+    home = Path.home()
+    candidates: list[tuple[str, Path]] = [
+        ("LM Studio", home / ".lmstudio" / "models"),
+        ("LM Studio", home / ".cache" / "lm-studio" / "models"),
+        ("Hugging Face", home / ".cache" / "huggingface" / "hub"),
+        ("llama.cpp", home / ".cache" / "llama.cpp"),
+        ("Jan", home / "jan" / "models"),
+    ]
+    if sys.platform == "win32":
+        local_app = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        candidates.append(("GPT4All", local_app / "nomic.ai" / "GPT4All"))
+        candidates.append(("Hermes", local_app / "hermes" / "models"))
+    elif sys.platform == "darwin":
+        candidates.append(("GPT4All", home / "Library" / "Application Support" / "nomic.ai" / "GPT4All"))
+    if hermes_home:
+        candidates.append(("Hermes", Path(hermes_home) / "models"))
+    out: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
+    for label, p in candidates:
+        if p.is_dir():
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                out.append((label, rp))
+    return out
+
+
+def scan_ollama_models(ollama_root: Path | None = None, hw: dict | None = None) -> list[dict]:
+    """Read Ollama's local GGUF model blobs via its manifest JSONs so they appear even when Ollama isn't running."""
+    if ollama_root is None:
+        if os.environ.get("SAGE_OS_NO_COMMON_MODELS") == "1":
+            return []
+        env_dir = os.environ.get("OLLAMA_MODELS")
+        ollama_root = Path(env_dir).expanduser() if env_dir else Path.home() / ".ollama" / "models"
+    manifests = ollama_root / "manifests"
+    blobs = ollama_root / "blobs"
+    if not (manifests.is_dir() and blobs.is_dir()):
+        return []
+    hw = hw or hardware()
+    out: list[dict] = []
+    seen_blobs: set[Path] = set()
+    for dp, dns, fns in os.walk(manifests):
+        dns[:] = [d for d in dns if not d.startswith(".")]
+        for fn in sorted(fns):
+            if fn.startswith("."):
+                continue
+            mf = Path(dp) / fn
+            try:
+                data = json.loads(mf.read_text(encoding="utf-8"))
+            except Exception:                  # noqa: BLE001
+                continue
+            layers = data.get("layers") or []
+            model_layer = next((x for x in layers if x.get("mediaType") == "application/vnd.ollama.image.model"), None)
+            if not model_layer:
+                continue
+            digest = str(model_layer.get("digest") or "")
+            if not re.fullmatch(r"sha256:[0-9a-fA-F]{12,128}", digest):
+                continue
+            blob = blobs / digest.replace(":", "-")
+            if not blob.is_file() or not _is_gguf(blob):
+                continue
+            rb = blob.resolve()
+            if rb in seen_blobs:
+                continue
+            seen_blobs.add(rb)
+            rel_parts = mf.relative_to(manifests).parts
+            # registry.ollama.ai / library / llama3.2 / latest -> llama3.2:latest
+            if len(rel_parts) >= 3 and rel_parts[1] == "library":
+                name = f"{rel_parts[-2]}:{rel_parts[-1]}"
+            elif len(rel_parts) >= 2:
+                name = f"{'/'.join(rel_parts[-3:-1])}:{rel_parts[-1]}" if len(rel_parts) >= 3 else f"{rel_parts[-2]}:{rel_parts[-1]}"
+            else:
+                name = fn
+            size = blob.stat().st_size
+            state, need = fit(size, hw)
+            out.append({
+                "id": f"ollama-file:{name}",
+                "label": name,
+                "path": str(blob),
+                "size": size,
+                "fit": state,
+                "need_gb": need,
+                "folder": str(ollama_root),
+                "source": "Ollama",
+            })
+    return out
+
+
 class LocalEngine:
     def __init__(self, root: Path, port: int = 8790, binary: str | None = None, model_dirs: list[Path] | None = None,
-                 on_change=None):
+                 on_change=None, hermes_home: Path | None = None):
         self.root, self.port = Path(root), port
         self.models_dir = self.root / "models"
         self.bin_dir = self.root / "bin"
         self.configured_binary = Path(binary) if binary else None
-        self.model_dirs = [self.models_dir] + [Path(d) for d in (model_dirs or [])]
+        self.configured_model_dirs = [Path(d) for d in (model_dirs or [])]
+        self.model_dirs = [self.models_dir] + list(self.configured_model_dirs)
+        self.hermes_home = Path(hermes_home) if hermes_home else None
         self.on_change = on_change or (lambda: None)
         self.proc: subprocess.Popen | None = None
         self.serving: dict | None = None          # {"id", "path", "started", "ready"}
@@ -138,6 +304,7 @@ class LocalEngine:
         self.api_key: str | None = None             # per start; only the hub knows it (never sent to the browser)
         self.lock = threading.RLock()
         self._hw: dict | None = None
+        self._latest_cache: tuple[float, dict | None] = (0.0, None)
 
     # -- facts --------------------------------------------------------------------------------------
     @property
@@ -149,11 +316,108 @@ class LocalEngine:
             self._hw = hardware()
         return self._hw
 
+    def binary_info(self) -> dict:
+        """Which llama-server runs, its build version, and whether config.local.toml pinned it."""
+        managed = _newest_binary(self.bin_dir)
+        cfg_bin = self.configured_binary if (self.configured_binary and self.configured_binary.is_file()) else None
+        chosen: Path | None = None
+        pinned = False
+        if managed and cfg_bin:
+            m_ver, c_ver = _probe_version(managed), _probe_version(cfg_bin)
+            m_num, c_num = _build_num(m_ver or str(managed)), _build_num(c_ver or str(cfg_bin))
+            if (m_num or 0) >= (c_num or 0) and (m_num or 0) > 0:
+                chosen, pinned = managed, False
+            else:
+                chosen, pinned = cfg_bin, True
+        elif managed:
+            chosen, pinned = managed, False
+        elif cfg_bin:
+            chosen, pinned = cfg_bin, True
+        ver = _probe_version(chosen) if chosen else None
+        return {
+            "path": str(chosen) if chosen else None,
+            "version": ver,
+            "build": _build_num(ver or (str(chosen) if chosen else "")),
+            "pinned": pinned,
+            "source": ("config" if pinned else "managed") if chosen else None,
+        }
+
     def binary(self) -> Path | None:
-        if self.configured_binary and self.configured_binary.is_file():
-            return self.configured_binary
-        found = sorted(self.bin_dir.rglob(EXE)) if self.bin_dir.is_dir() else []
-        return found[0] if found else None
+        p = self.binary_info()["path"]
+        return Path(p) if p else None
+
+    def check_update(self, force: bool = False) -> dict:
+        """Check GitHub for a newer official ggml-org/llama.cpp release for this computer (cached 1h)."""
+        now = time.time()
+        info = self.binary_info()
+        if not force and self._latest_cache[1] is not None and now - self._latest_cache[0] < 3600:
+            cached = dict(self._latest_cache[1])
+            cached["current"] = info["version"]
+            cached["current_build"] = info["build"]
+            cached["update_available"] = bool(
+                cached.get("latest_build") and (not info["build"] or cached["latest_build"] > info["build"])
+            )
+            return cached
+        hw = self.hardware()
+        head = {"User-Agent": "sage-os"}
+        if os.environ.get("GITHUB_TOKEN"):
+            head["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+        latest_tag = None
+        try:
+            rels = httpx.get(RELEASES, headers=head, timeout=15).json()
+            if isinstance(rels, list):
+                for rel in rels:
+                    tag = rel.get("tag_name") or ""
+                    if pick_asset(rel.get("assets", []), tag, hw):
+                        latest_tag = tag
+                        break
+        except Exception:                      # noqa: BLE001 -- offline or rate-limited: report cleanly
+            pass
+        latest_build = _build_num(latest_tag or "")
+        result = {
+            "current": info["version"],
+            "current_build": info["build"],
+            "latest": latest_tag,
+            "latest_build": latest_build,
+            "update_available": bool(latest_build and (not info["build"] or latest_build > info["build"])),
+        }
+        if latest_tag:
+            self._latest_cache = (now, result)
+        return result
+
+    # -- user-added model folders (persisted in engine/model_dirs.json) ----------------------------
+    @property
+    def _dirs_file(self) -> Path:
+        return self.root / "model_dirs.json"
+
+    def user_model_dirs(self) -> list[str]:
+        try:
+            data = json.loads(self._dirs_file.read_text(encoding="utf-8"))
+            return [str(x) for x in data if isinstance(x, str) and x.strip()] if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def add_model_dir(self, path: Path) -> list[str]:
+        p = Path(path).expanduser().resolve()
+        if not p.is_dir():
+            raise EngineError(f"folder not found: {p}")
+        if p == p.parent:
+            raise EngineError("Pick a model folder, not the whole drive.")
+        cur = self.user_model_dirs()
+        sp = str(p)
+        if not any(Path(x).resolve() == p for x in cur if Path(x).exists()):
+            cur.append(sp)
+            self.root.mkdir(parents=True, exist_ok=True)
+            self._dirs_file.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+        return cur
+
+    def remove_model_dir(self, path: str) -> list[str]:
+        target = Path(path).expanduser()
+        cur = self.user_model_dirs()
+        nxt = [x for x in cur if x != path and Path(x) != target]
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._dirs_file.write_text(json.dumps(nxt, indent=2), encoding="utf-8")
+        return nxt
 
     def catalog(self) -> list[dict]:
         hw = self.hardware()
@@ -164,30 +428,133 @@ class LocalEngine:
         return rows
 
     def local_models(self) -> list[dict]:
-        """GGUF files already on this computer (the engine's folder plus [engine] model_dirs)."""
-        hw, out, seen = self.hardware(), [], set()
-        for d in self.model_dirs:
-            if not d.is_dir():
+        """GGUF files already on this computer: Sage OS folder, config model_dirs, user-added folders,
+        and auto-detected common folders (LM Studio, Hugging Face, Jan, GPT4All, Hermes, Ollama)."""
+        hw = self.hardware()
+        catalog_files = {(self.models_dir / m["file"]).resolve() for m in self.catalog() if (self.models_dir / m["file"]).is_file()}
+        roots: list[tuple[str, Path]] = []
+        roots.append(("Sage OS", self.models_dir))
+        for d in self.configured_model_dirs:
+            roots.append((d.name or "Local", d))
+        for d_str in self.user_model_dirs():
+            p = Path(d_str)
+            roots.append((p.name or "Local", p))
+        roots.extend(common_model_dirs(self.hermes_home))
+
+        out: list[dict] = []
+        seen_files: set[Path] = set()
+        seen_ids: set[str] = set()
+        seen_dirs: set[Path] = set()
+        max_scan_dirs = 4000
+
+        for source_label, root_dir in roots:
+            if len(seen_dirs) >= max_scan_dirs or not root_dir.is_dir():
                 continue
-            for p in sorted(d.glob("*.gguf")):
-                name = p.name.lower()
-                if p in seen or "mmproj" in name or name.endswith(".part"):
+            try:
+                base = root_dir.resolve()
+            except OSError:
+                continue
+            base_depth = len(base.parts)
+            for dp, dns, fns in os.walk(base):
+                cur_dir = Path(dp)
+                try:
+                    rd = cur_dir.resolve()
+                except OSError:
+                    dns[:] = []
                     continue
-                seen.add(p)
-                state, need = fit(p.stat().st_size, hw)
-                out.append({"id": "file:" + p.stem, "label": p.stem, "path": str(p), "size": p.stat().st_size,
-                            "fit": state, "need_gb": need, "folder": str(d)})
+                if rd in seen_dirs or (len(rd.parts) - base_depth) > 6 or len(seen_dirs) >= max_scan_dirs:
+                    dns[:] = []
+                    continue
+                seen_dirs.add(rd)
+                dns[:] = sorted(d for d in dns if d not in SKIP_WALK_DIRS and not d.startswith("."))
+
+                ggufs = sorted(f for f in fns if f.lower().endswith(".gguf"))
+                for fn in ggufs:
+                    low = fn.lower()
+                    if "mmproj" in low or low.endswith(".part") or "embeddinggemma" in low:
+                        continue
+                    p = cur_dir / fn
+                    try:
+                        rp = p.resolve()
+                        if rp in seen_files or rp in catalog_files or not rp.is_file():
+                            continue
+                        st = rp.stat()
+                    except OSError:
+                        continue
+                    stem = p.stem
+                    size = st.st_size
+                    # Multi-shard GGUF (model-00001-of-00003.gguf): list only shard 1 with combined size.
+                    sm = SHARD_RE.search(stem)
+                    if sm:
+                        shard_idx, shard_total = int(sm.group(1)), int(sm.group(2))
+                        if shard_idx != 1:
+                            continue
+                        prefix = stem[:sm.start()]
+                        total_size = 0
+                        for k in range(1, shard_total + 1):
+                            sp = cur_dir / f"{prefix}-{k:05d}-of-{shard_total:05d}{p.suffix}"
+                            if sp.is_file():
+                                try:
+                                    total_size += sp.stat().st_size
+                                    seen_files.add(sp.resolve())
+                                except OSError:
+                                    pass
+                        size = total_size or size
+                        label = prefix
+                    else:
+                        label = stem
+                    seen_files.add(rp)
+                    mid = "file:" + label
+                    if mid in seen_ids:
+                        mid = f"file:{cur_dir.name}/{label}"
+                    n = 2
+                    base_mid = mid
+                    while mid in seen_ids:
+                        mid = f"{base_mid} #{n}"
+                        n += 1
+                    seen_ids.add(mid)
+                    state, need = fit(size, hw)
+                    out.append({
+                        "id": mid,
+                        "label": label,
+                        "path": str(rp),
+                        "size": size,
+                        "fit": state,
+                        "need_gb": need,
+                        "folder": str(cur_dir),
+                        "source": source_label,
+                    })
+
+        # Also surface local Ollama GGUF models directly (works even when Ollama daemon is stopped).
+        for om in scan_ollama_models(hw=hw):
+            rp = Path(om["path"]).resolve()
+            if rp not in seen_files and om["id"] not in seen_ids:
+                seen_files.add(rp)
+                seen_ids.add(om["id"])
+                out.append(om)
+
+        out.sort(key=lambda m: (m["fit"] == "too big", m["label"].lower()))
         return out
 
     def status(self) -> dict:
-        b = self.binary()
+        info = self.binary_info()
         with self.lock:
             serving = dict(self.serving) if self.serving else None
             if serving and self.proc and self.proc.poll() is not None:
                 serving = None
-            return {"hardware": self.hardware(), "binary": str(b) if b else None, "port": self.port,
-                    "base_url": self.base_url, "serving": serving,
-                    "jobs": {k: j.public() for k, j in self.jobs.items()}}
+            return {
+                "hardware": self.hardware(),
+                "binary": info["path"],
+                "binary_version": info["version"],
+                "binary_build": info["build"],
+                "binary_pinned": info["pinned"],
+                "latest_release": self._latest_cache[1],
+                "model_dirs": self.user_model_dirs(),
+                "port": self.port,
+                "base_url": self.base_url,
+                "serving": serving,
+                "jobs": {k: j.public() for k, j in self.jobs.items()},
+            }
 
     # -- downloads ------------------------------------------------------------------------------------
     def claim(self, key: str, kind: str, target: str) -> Job:
@@ -283,6 +650,7 @@ class LocalEngine:
                     p.chmod(0o755)
             if not any(target.rglob(EXE)):
                 raise EngineError("the download didn't contain llama-server")
+            self._latest_cache = (0.0, None)
             job.state = "done"
         except Exception as exc:                          # noqa: BLE001 -- reported to the UI
             job.state, job.error = "failed", str(exc)
@@ -445,12 +813,14 @@ class EmbedEngine(LocalEngine):
         super().__init__(root, port, binary, [], on_change)
 
     def binary(self) -> Path | None:
-        """The configured build, else one the main engine installed (one level up)."""
-        if self.configured_binary and self.configured_binary.is_file():
-            return self.configured_binary
-        bins = self.root.parent / "bin"
-        found = sorted(bins.rglob(EXE)) if bins.is_dir() else []
-        return found[0] if found else None
+        """The newest managed build installed by the main engine, else the configured build."""
+        managed = _newest_binary(self.root.parent / "bin")
+        cfg_bin = self.configured_binary if (self.configured_binary and self.configured_binary.is_file()) else None
+        if managed and cfg_bin:
+            m_num = _build_num(_probe_version(managed) or str(managed)) or 0
+            c_num = _build_num(_probe_version(cfg_bin) or str(cfg_bin)) or 0
+            return managed if m_num >= c_num and m_num > 0 else cfg_bin
+        return managed or cfg_bin
 
     @property
     def model_path(self) -> Path:

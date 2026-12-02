@@ -23,11 +23,17 @@ export default function Models({ panel, game, onClose, onConnect }: {
   const [state, setState] = useState<EngineState | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [checkingUpd, setCheckingUpd] = useState(false);
+  const [addingDir, setAddingDir] = useState(false);
+  const [typingDir, setTypingDir] = useState(false);
+  const [dirPath, setDirPath] = useState("");
   const load = () => get<EngineState>("/api/engine").then(setState).catch((e) => setErr(String(e.message)));
 
   useEffect(() => {
     load();
     get<{ providers: ProviderInfo[] }>("/api/models").then((r) => setProviders(r.providers)).catch(() => {});
+    // Quietly check GitHub for a newer llama.cpp release when opening MODELS.
+    get("/api/engine/check-update").then(() => load()).catch(() => {});
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
@@ -38,10 +44,33 @@ export default function Models({ panel, game, onClose, onConnect }: {
     setErr(null);
     try { await post(path, body); await load(); } catch (e) { setErr(String((e as Error).message)); }
   };
+  const checkUpdate = async () => {
+    setCheckingUpd(true); setErr(null);
+    try { await get("/api/engine/check-update?force=true"); await load(); } catch (e) { setErr(String((e as Error).message)); }
+    setCheckingUpd(false);
+  };
+  const addFolder = async (typed?: string) => {
+    setAddingDir(true); setErr(null);
+    try {
+      const r = await post<EngineState & { cancelled?: boolean }>("/api/engine/model-dirs", typed ? { path: typed } : {});
+      if (!r.cancelled) { setState(r); setTypingDir(false); setDirPath(""); }
+    } catch (e) {
+      const m = String((e as Error).message);
+      if (m.includes("folder picker")) setTypingDir(true);
+      setErr(m);
+    }
+    setAddingDir(false);
+  };
+  const removeFolder = async (p: string) => {
+    setErr(null);
+    try { setState(await post<EngineState>("/api/engine/model-dirs/remove", { path: p })); } catch (e) { setErr(String((e as Error).message)); }
+  };
+
   const s: EngineState | null = state ? { ...state, ...(panel ?? {}) } : null;   // catalog/local come only from /api/engine
   const hw = s?.hardware;
   const jobs = s?.jobs ?? {};
   const serving = s?.serving;
+  const upd = s?.latest_release;
 
   // the two recommendations: the quick starter, and the biggest model that runs well here in a reasonable download
   const catalog = s?.catalog ?? [];
@@ -77,7 +106,7 @@ export default function Models({ panel, game, onClose, onConnect }: {
             ? <p className="copy text-mute">Models on this computer are turned off in this install's settings (config.toml, <code>[engine] enabled</code>).
                 You can still use ChatGPT, Gemini or Claude: <b>Connect an AI</b> on the home screen.</p> : (
             <>
-              {/* now */}
+              {/* now + llama.cpp version & update */}
               <section className="flex flex-wrap items-center gap-x-5 gap-y-2 border border-cyan/25 bg-cyan/[.03] px-4 py-3" aria-live="polite">
                 <span className={`light ${serving?.ready ? "up" : "idle"}`} aria-hidden />
                 <div className="min-w-0 flex-1">
@@ -86,7 +115,7 @@ export default function Models({ panel, game, onClose, onConnect }: {
                     <div className="copy text-[12px] text-mute">It comes by itself with your first model, or install it now
                       ({hw?.backend === "cuda" ? "about 550 MB for NVIDIA cards" : hw?.backend === "metal" ? "about 12 MB" : "about 35 MB"}).</div>
                   </> : serving ? <>
-                    <div className="copy text-[14px] text-ink">{serving.ready ? "Running" : "Loading"} <b className="text-cyan">{label(catalog, serving.id)}</b>{!serving.ready && <span className="dots" />}</div>
+                    <div className="copy text-[14px] text-ink">{serving.ready ? "Running" : "Loading"} <b className="text-cyan">{label([...catalog, ...s.local], serving.id)}</b>{!serving.ready && <span className="dots" />}</div>
                     <div className="copy text-[12px] text-mute">{serving.ready ? "Pick it in the AI picker above a chat." : "It answers as soon as it's loaded into memory."}</div>
                   </> : <>
                     <div className="copy text-[14px] text-ink">No model is running.</div>
@@ -95,22 +124,84 @@ export default function Models({ panel, game, onClose, onConnect }: {
                 </div>
                 {!s.binary && <JobOrButton job={jobs["binary"]} label="INSTALL" onStart={() => act("/api/engine/install")} onCancel={() => act("/api/engine/cancel", { key: "binary" })} />}
                 {serving && <button className="chip mute h-8 px-3" onClick={() => act("/api/engine/stop")}>STOP</button>}
+
+                {/* llama.cpp runtime row: version, pinned note, 1-click update */}
+                {s.binary && (
+                  <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-cyan/15 pt-2 text-[11.5px] text-mute">
+                    <span title={s.binary}>
+                      Engine: <b className="font-mono text-ink/90">llama.cpp {s.binary_version ?? "installed"}</b>
+                      {s.binary_pinned && <span className="text-amber"> · pinned in config.local.toml</span>}
+                    </span>
+                    {upd?.update_available && upd.latest ? (
+                      <JobOrButton job={jobs["binary"]} label={`UPDATE TO ${upd.latest}`} onStart={() => act("/api/engine/install")}
+                        onCancel={() => act("/api/engine/cancel", { key: "binary" })} />
+                    ) : (
+                      <button className="chip mute h-6 normal-case tracking-normal" disabled={checkingUpd || jobs["binary"]?.state === "running"} onClick={checkUpdate}>
+                        {checkingUpd ? "checking…" : upd?.latest ? `up to date (${upd.latest})` : "check for llama.cpp update"}
+                      </button>
+                    )}
+                    {jobs["binary"]?.state === "done" && <span className="text-cyan">Updated — restart any running model to use it.</span>}
+                  </div>
+                )}
+
                 {hw && <div className="copy w-full text-[11.5px] text-mute">
                   This computer: {hw.os === "macos" ? "Mac" : hw.os === "windows" ? "Windows" : hw.os} · {Math.round(hw.ram_gb)} GB memory
                   {hw.gpu ? ` · ${hw.gpu.name.replace(/^NVIDIA GeForce |^AMD Radeon\(TM\) /, "")}${hw.gpu.vram_gb >= 1 && hw.gpu.vendor !== "apple" ? `, ${hw.gpu.vram_gb} GB` : ""}` : " · no graphics card: models run on the processor"}
                 </div>}
               </section>
 
+              {/* Model files already on this computer — promoted near the top when found, always with + ADD MODEL FOLDER */}
+              <section>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <h3 className="display m-0 text-[14px] text-ink">
+                    Models already on this computer {s.local.length > 0 && <span className="font-dot text-[15px] text-cyan">{s.local.length}</span>}
+                  </h3>
+                  <button className="chip h-7" disabled={addingDir} onClick={() => addFolder()}
+                    title="Pick any folder containing .gguf model files">
+                    {addingDir ? "OPENING…" : "+ ADD MODEL FOLDER"}
+                  </button>
+                  <button className="chip mute h-7" onClick={() => setTypingDir(!typingDir)} title="Type a folder path manually">
+                    {typingDir ? "HIDE PATH" : "TYPE PATH"}
+                  </button>
+                </div>
+                <p className="copy mb-2 mt-0 text-[12px] text-mute">
+                  Scans Sage OS, LM Studio, Ollama, Hugging Face, Jan, GPT4All, Hermes, and any folders you add — including subfolders and multi-part models.
+                </p>
+                {typingDir && (
+                  <div className="mb-2.5 flex flex-wrap gap-2">
+                    <input value={dirPath} onChange={(e) => setDirPath(e.target.value)} placeholder="e.g. D:\AI\Models or ~/.lmstudio/models"
+                      className="min-w-[240px] flex-1 border border-cyan/35 bg-void/80 px-2.5 py-1 font-mono text-[12px] text-ink outline-none focus:border-cyan"
+                      onKeyDown={(e) => { if (e.key === "Enter" && dirPath.trim()) addFolder(dirPath.trim()); }} />
+                    <button className="chip" disabled={!dirPath.trim() || addingDir} onClick={() => addFolder(dirPath.trim())}>ADD FOLDER</button>
+                  </div>
+                )}
+                {(s.model_dirs?.length ?? 0) > 0 && (
+                  <div className="mb-2.5 flex flex-wrap gap-1.5">
+                    {s.model_dirs!.map((d) => (
+                      <span key={d} className="chip mute normal-case tracking-normal font-mono text-[11px]">
+                        {d}
+                        <button className="ml-1.5 text-mute hover:text-red" onClick={() => removeFolder(d)} title="Stop scanning this folder">✕</button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {s.local.length > 0 ? (
+                  <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))]">{s.local.map((m) => card({ ...m, installed: true }))}</div>
+                ) : (
+                  <p className="copy m-0 text-[12.5px] text-mute">No extra local models found yet. Click <b>+ ADD MODEL FOLDER</b> to pick where you keep them, or download one below.</p>
+                )}
+              </section>
+
               {picks.length > 0 && (
                 <section>
-                  <h3 className="display m-0 mb-2 text-[14px] text-ink">Recommended for this computer</h3>
+                  <h3 className="display m-0 mb-2 text-[14px] text-ink">Recommended to download</h3>
                   <div className="grid gap-3 md:grid-cols-2">{picks.map((p) => card(p.m, p))}</div>
                 </section>
               )}
 
               {rest.length > 0 && (
                 <section>
-                  <h3 className="display m-0 mb-2 text-[14px] text-ink">More models</h3>
+                  <h3 className="display m-0 mb-2 text-[14px] text-ink">More models to download</h3>
                   <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))]">{rest.map((m) => card(m))}</div>
                   {tooBig.length > 0 && (
                     <details className="group mt-2">
@@ -121,13 +212,6 @@ export default function Models({ panel, game, onClose, onConnect }: {
                   )}
                   <p className="copy mb-0 mt-2 text-[11.5px] text-mute">Models download from Hugging Face, pick up where they left off if interrupted, and
                     are checked before they're used.</p>
-                </section>
-              )}
-
-              {s.local.length > 0 && (
-                <section>
-                  <h3 className="display m-0 mb-2 text-[14px] text-ink">Model files already on this computer</h3>
-                  <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))]">{s.local.map((m) => card({ ...m, installed: true }))}</div>
                 </section>
               )}
 
@@ -174,12 +258,13 @@ function ModelCard({ m, pick, serving, ready, canRun, job, onStart, onStop, onDo
       <div className="flex items-baseline gap-2">
         <span className={`display min-w-0 flex-1 truncate ${pick ? "text-[19px]" : "text-[15px]"} text-ink`} title={details}>{m.label}</span>
         {pick && <span className="display bg-cyan px-1.5 text-[10.5px] tracking-[.14em] text-void">{pick.tag.toUpperCase()}</span>}
+        {!pick && m.source && <span className="chip mute normal-case tracking-normal text-[10.5px]" title={m.folder ?? m.path}>{m.source}</span>}
       </div>
-      <p className="copy m-0 text-[13px] leading-snug text-ink/75">{pick ? pick.why : goodFor(m.note) || m.note || "A model that runs on this computer."}</p>
+      <p className="copy m-0 text-[13px] leading-snug text-ink/75">{pick ? pick.why : goodFor(m.note) || m.note || (m.folder ? `In ${m.folder.split(/[\\/]/).slice(-2).join("/")}` : "A model that runs on this computer.")}</p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
         <span className="text-mute"><Num className="text-[15px]">{(m.size / 1e9).toFixed(1)}</Num> GB</span>
         <span className={FIT_TONE[m.fit] ?? "text-mute"} title={FIT_WHY[m.fit]}>● {fitWords(m.fit)}</span>
-        {have && !running && <span className="text-mute">downloaded</span>}
+        {have && !running && <span className="text-mute">on disk</span>}
       </div>
       <div className="mt-auto flex items-center gap-2 pt-1">
         {running ? <>

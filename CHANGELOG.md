@@ -12,10 +12,27 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.36.0] — 2026-12-01
+
+Independent engine & full local model discovery, visible llama.cpp updates, clean chat hub, and Save Chat to Bookshelf (K9, D52).
+**Gate: 372 Linux pytest passed (394 total incl. Windows game-mode), UI build clean, visually verified at 1440×900, 1366×768 and 375×812.**
+
+### Added
+- **Visible `llama.cpp` version & 1-click updates:** **MODELS** now shows the exact running `llama.cpp` build (e.g. `llama.cpp b12919`), flags when an external binary is pinned in `config.local.toml`, automatically checks GitHub for newer official `ggml-org/llama.cpp` releases, and offers a 1-click **UPDATE TO bXXXX** button whose managed build cleanly supersedes older pinned binaries.
+- **Full local GGUF & Ollama model discovery:** Recursively scans Sage OS, LM Studio, Hugging Face cache, `llama.cpp` cache, Jan, GPT4All, Hermes, and Ollama's local GGUF blobs (even when Ollama isn't running). Groups multi-part split GGUF shards (`*-00001-of-0000N.gguf`) into a single card with combined size, tags each card with its source, and promotes *Models already on this computer* above the download catalog.
+- **`+ ADD MODEL FOLDER` (persistent):** Pick any local model folder via OS dialog or typed path (`POST /api/engine/model-dirs`, saved in `engine/model_dirs.json`) and remove folders with one click.
+- **Chat rail `CLEAN UP` mode:** Multi-select bulk archive/restore in the Chats sidebar (`POST /api/threads/archive-many`) with 1-click `all` and `Hermes (N)` quick selectors to clear legacy adopted chats.
+- **Save Chat to Bookshelf (`K9`):** Every conversation header now includes **SAVE TO BOOKSHELF** (`POST /api/threads/{tid}/save-to-bookshelf`) — distills the chat into a clean markdown note in `Chats/` using your running local model (never silently routing a private local chat to a cloud API; falls back cleanly to a formatted transcript offline), screened for secrets (HTTP 409 on hit) with inline **OPEN NOTE** and byte-exact **UNDO**.
+
+### Changed
+- **Numeric `llama.cpp` build selection:** `_newest_binary()` selects the highest numeric build instead of alphabetical order (fixing `b5xxx` beating `b10xxx`).
+- **Clean independent chat hub:** Stopped auto-adopting external Hermes `state.db` sessions into Sage OS's chat rail and filtered out Hermes subagent/cron/kanban/worker/automated sessions.
+- **Wave 1 download page live:** `https://nfihero.github.io/sage-os/` deployed via GitHub Pages.
+
 ## [0.35.0] — 2026-11-30
 
 Local-AI-first focus, Quick Brief document summarizer, clean Wave 1 tester surface, and download page (D51).
-**Gate: pytest + UI build clean; ready for v0.36.0 Local OCR before Wave 1 tester invites.**
+**Gate: pytest + UI build clean; ready for v0.37.0 Local OCR before Wave 1 tester invites.**
 
 ### Added
 - **Quick Brief document summarizer (`SUMMARIZE`):** fast, page-cited summaries for PDFs, Word docs, PowerPoint slides,

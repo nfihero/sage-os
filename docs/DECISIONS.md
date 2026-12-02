@@ -1267,4 +1267,21 @@ review.
   7. **Explicitly deferred until after Wave 1 feedback:** `P2`–`P4` device sync, `Y6` phone app, `U3`/`J1`/`M1`/`M2` scheduled helpers and meeting recorder, `A3` task board, `O1` organization bookshelves, and paid code-signing certificates.
 - **Revisit if:** Wave 1 testers hit install drop-off on unsigned builds (then prioritize signing) or consistently ask for sync or scheduled helpers before deeper document workflows.
 
+## D52 — Independent agent harness/hub: transparent llama.cpp engine, full local model discovery, clean chat rail, and Save Chat to Bookshelf (K9)
+
+- **Date / by:** 2026-12-01, owner (testing v0.35.0 on PC: missing local models, asked what llama.cpp version runs, mystery chats in sidebar, reiterated Sage OS is an independent agent harness/hub combining everything into a growing knowledge base)
+- **Status:** accepted; built in `0.36.0` ahead of `0.37.0` Offline Local OCR (`S2`).
+- **Why:**
+  1. Sage OS's model runner only scanned `engine/models` (non-recursively) plus manual `config.local.toml` entries, missing models users already downloaded with LM Studio, Ollama, Hugging Face cache, Jan, GPT4All, or nested/multi-shard folders.
+  2. `LocalEngine.binary()` picked binaries alphabetically (`b5xxx` beating `b10xxx`), didn't show which `llama.cpp` build was running, and had no 1-click update check or update button.
+  3. `Threads.adopt()` silently pulled up to 20 external sessions from Hermes' `state.db` (including cron/kanban/subagent runs and old Hermes Desktop chats) into Sage OS's main chat rail.
+  4. Chats had no 1-click way to compound back into the growing Bookshelf (`K9`).
+- **Decision:**
+  1. **Transparent, updatable `llama.cpp` runtime:** Select the highest numeric build (`_newest_binary`) rather than alphabetical; show the active `llama.cpp` build version (and whether `config.local.toml` pins an external binary) right inside **MODELS**; auto-check `ggml-org/llama.cpp` releases with a 1-click **UPDATE TO bXXXX** button whose newer managed build cleanly supersedes older pinned binaries.
+  2. **Full local model discovery + `+ ADD MODEL FOLDER`:** Recursively scan Sage OS, config dirs, user-added folders (`engine/model_dirs.json`), and common tool directories (LM Studio, Hugging Face cache, `llama.cpp` cache, Jan, GPT4All, Hermes), grouping multi-part split GGUF shards (`*-00001-of-0000N.gguf`) into one card with combined size, plus scanning Ollama manifest/GGUF blobs directly even when Ollama isn't running. Promote *Models already on this computer* above the download catalog with OS folder picker + manual path input.
+  3. **Clean independent chat hub:** Stop auto-adopting external Hermes `state.db` sessions into Sage OS's chat rail (and filter out Hermes subagent/cron/kanban/worker/automated sources). Add a **CLEAN UP** multi-select bar in the Chats rail (with 1-click *all* and *Hermes (N)* bulk archive/restore) so users can clear legacy adopted chats in two clicks.
+  4. **Save any chat to Bookshelf (`K9`):** Add **SAVE TO BOOKSHELF** inside every conversation header. When a local model is running (or the chat itself used a cloud provider — never silently sending a private local chat to a cloud API), distill the conversation into a crisp markdown knowledge note in `Chats/`; otherwise save a cleanly formatted transcript. Every save routes through the single journaled writer (secret-screened, HTTP 409 on hit, byte-exact **UNDO** and **OPEN NOTE** inline).
+  5. **Explicit hub framing:** Pair D51's sharp Wave 1 entry point (local-AI-first Quick Brief + Bookshelf) with Sage OS's identity as an independent agent harness/hub combining local models, external tools/chats, and documents into one growing, user-approved knowledge base.
+- **Revisit if:** users want an explicit opt-in "Import past Hermes chats" button, or need custom `llama-server` flags (context size, flash attention) exposed in **MODELS**.
+
 

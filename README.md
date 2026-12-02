@@ -1,15 +1,15 @@
 # Sage OS
 
-`SAGE//OS` is a **private, local-AI-first document summarizer and cited Bookshelf** for students and white-collar
-knowledge workers (DECISIONS D51). Drop in PDFs, lecture slides, spreadsheets or financial filings to get fast,
-page-cited summaries and answers running offline on your own computer — and build a personal Bookshelf that never
-changes without your OK.
+`SAGE//OS` is an **independent, private, local-AI-first hub, document summarizer, and growing Bookshelf** for students
+and white-collar knowledge workers (DECISIONS D51, D52). Run any local model already on your computer (or download one
+in a click), drop in PDFs, lecture slides, spreadsheets or financial filings for fast page-cited summaries and Q&A
+offline, and save what matters from any document or chat into a personal Bookshelf that never changes without your OK.
 
 ## Install
 
-**[Download the latest release](https://github.com/nfihero/sage-os/releases/latest)** (or use the one-page download site
-once GitHub Pages is enabled): pick the file for your computer under *Assets*. No Python, Node or code needed; the app
-carries everything it runs.
+**[Download Sage OS](https://nfihero.github.io/sage-os/)** (or browse
+[GitHub Releases](https://github.com/nfihero/sage-os/releases/latest) directly): auto-detects Windows vs Apple Silicon
+Mac. No Python, Node or code needed; the app carries everything it runs.
 
 | Computer | Download | Needs |
 |---|---|---|
@@ -34,13 +34,17 @@ carries everything it runs.
    ```
 
 **First run:** Sage OS starts on a clean two-card local AI setup — pick **Fast & Light** (~2.7 GB, runs smoothly on 8 GB
-laptops) or **Higher Quality** (larger model if your computer has room) and click **INSTALL & START**. While it
-downloads, drop your first PDFs, slides or filings into Step 2. Optional cloud AIs (Gemini, ChatGPT, Claude Code,
-Ollama) stay tucked inside **⚙ SETTINGS → Cloud AIs** ([how to connect each one](docs/CONNECT.md)). Then:
+laptops) or **Higher Quality** (larger model if your computer has room) and click **INSTALL & START**. Already have
+local models from LM Studio, Ollama, Hugging Face, Jan or GPT4All? Open **MODELS** to run them right away or click
+**+ ADD MODEL FOLDER**. While a model downloads, drop your first PDFs, slides or filings into Step 2. Optional cloud
+AIs (Gemini, ChatGPT, Claude Code, Ollama) stay tucked inside **⚙ SETTINGS → Cloud AIs**
+([how to connect each one](docs/CONNECT.md)). Then:
 
 - **Summarize in one click:** click **SUMMARIZE** (or the inline bar right after dropping a file) for a page-cited
   **Executive Brief**, **Study Guide**, or **Financial / Filing** summary — short docs finish in one pass, long filings
   use map-reduce so nothing gets cut off. Click **SAVE TO BOOKSHELF** (exact undo in History) or **ASK A FOLLOW-UP**.
+- **Save any chat to Bookshelf:** click **SAVE TO BOOKSHELF** in any conversation header to distill and file its key
+  takeaways into `Chats/` (secret-screened, exact undo).
 - **Deep Digest long textbooks:** open any long book in Bookshelf → Sources → **DIGEST INTO NOTES** for chapter-by-chapter
   study notes reviewed in your Inbox.
 - **Add your documents:** BOOKSHELF → **+ ADD FILES** or **+ ADD A FOLDER** (or drop files onto it). Your originals
@@ -63,10 +67,15 @@ data stays (see *Where your data lives* below) until you delete that folder your
 
 ## What it does
 
+- **Independent engine, full local model discovery & Save Chat to Bookshelf (v0.36.0, D52):** visible `llama.cpp`
+  build version with 1-click GitHub updates (numeric build order); automatic recursive discovery of GGUF & split-shard
+  models across LM Studio, Ollama, Hugging Face cache, Jan, GPT4All, Hermes + persistent **+ ADD MODEL FOLDER**;
+  clean chat rail (no external Hermes session pollution + **CLEAN UP** bulk archive); and **SAVE TO BOOKSHELF** (`K9`)
+  on any conversation with secret screening and exact undo.
 - **Quick Brief summarizer & clean local-first surface (v0.35.0, D51):** fast, page-cited document summaries tuned for
   local 3B–4B micro-models (**Executive Brief**, **Study Guide**, **Financial / Filing**), map-reduce for long filings,
   1-click Save to Bookshelf with byte-exact undo, two-card local model first-run, Wave 1 GitHub Pages download site
-  (`site/index.html`), and Copy Report in **FEEDBACK / REPORT**.
+  (`https://nfihero.github.io/sage-os/`), and Copy Report in **FEEDBACK / REPORT**.
 - **For first-time users (v0.27.0, O0):** add documents from the app (files, a folder, or drag and drop); a quieter
   top bar with a SETTINGS menu; plain words in the AI ACTIVITY screen, search, and the model picker; Claude's sign-in
   command with a COPY button.

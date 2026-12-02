@@ -8,6 +8,7 @@ from sage_os_hub import config
 @pytest.fixture(autouse=True)
 def isolated_data(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SAGE_OS_DATA", str(tmp_path_factory.mktemp("appdata")))
+    monkeypatch.setenv("SAGE_OS_NO_COMMON_MODELS", "1")
     local = tmp_path_factory.mktemp("cfg") / "config.local.toml"
     real_post_init = config.Config.__post_init__
 

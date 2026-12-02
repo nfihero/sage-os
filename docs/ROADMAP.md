@@ -5,24 +5,28 @@ starts. No dates; the order is the plan. Source: the design doc
 ([Sage OS — Design](https://claude.ai/code/artifact/af65a0a6-433a-48c3-b841-33d7aedab899)), extended
 on 30 Sep 2026 with the Bookshelf track.
 
-## The plan (30 Nov 2026 — DECISIONS D51)
+## The plan (1 Dec 2026 — DECISIONS D51, D52)
 
-**Direction (D51):** Narrow Wave 1 around a single sharp, offline-ready product for students and white-collar/finance
+**Direction (D51, D52):** Narrow Wave 1 around a sharp, independent, offline-ready hub for students and white-collar/finance
 knowledge workers: **local-AI-first private Bookshelf + two-speed document summarizer (Quick Brief + Deep Digest)**,
-with clean unsigned distribution via a GitHub Pages download site and offline OCR before inviting Wave 1 testers.
+combining any local models, external tools/chats, and documents into one growing user-approved knowledge base, with
+offline OCR before inviting Wave 1 testers.
 
 **Done so far:** Windows & Apple Silicon Mac app with signed auto-updates (W1, F1); Bookshelf with semantic search,
 review, undo, Deep Digests, and briefing packs (K1–K14); one chat space (W3); connect guides, keychain secrets, and
 cost tracking (D40, Y2); onboarding pass (O0); pairing foundation (P1); **Quick Brief document summarizer, clean
-local-first tester surface, two-card local first-run, and GitHub Pages download page (0.35.0, D51)**.
+local-first tester surface, two-card local first-run, and live GitHub Pages download site (`https://nfihero.github.io/sage-os/`, 0.35.0, D51)**;
+**independent engine (`llama.cpp` version + 1-click update, recursive GGUF + Ollama + `+ ADD MODEL FOLDER` discovery),
+clean chat hub (`CLEAN UP`, no external Hermes session pollution), and K9 Save Chat to Bookshelf (0.36.0, D52)**.
 
 **Next, in order (Wave 1 tester launch):**
 
 | # | Step | What a tester gets | Size |
 |---|---|---|---|
-| 1 | ~~**Wave 1 Focus + Quick Brief + Download Page**~~ **built (0.35.0, D51)** | Local-AI-first surface (cloud AIs & `$ USAGE` in Settings; unfinished pairing & Hermes/Systems hidden), two-card local model first-run, map-reduce **Quick Brief** (*Executive Brief*, *Study Guide*, *Financial / Filing*) with 1-click Save to Bookshelf + exact undo, and a 1-page GitHub Pages download site (`site/index.html`) | medium |
-| 2 | **S2 — Offline Local OCR (0.36.0)** | Scanned PDFs (CamScanner handouts, older filings) and images read offline via OS-native OCR (macOS Vision / Windows WinRT OCR + `pypdfium2`), wired into Sources, Quick Brief, and `--self-check` in CI. **Gate:** Wave 1 clean-machine walkthrough on M1 Mac & Windows PC → invite Wave 1 testers | medium |
-| 3 | **Wave 1 tester feedback loop** | Collect real reports via **FEEDBACK / REPORT** (email or 1-click Copy) and let tester pull decide the next expansion | ongoing |
+| 1 | ~~**Wave 1 Focus + Quick Brief + Download Page**~~ **built (0.35.0, D51)** | Local-AI-first surface (cloud AIs & `$ USAGE` in Settings; unfinished pairing & Hermes/Systems hidden), two-card local model first-run, map-reduce **Quick Brief** (*Executive Brief*, *Study Guide*, *Financial / Filing*) with 1-click Save to Bookshelf + exact undo, and a live GitHub Pages download site (`https://nfihero.github.io/sage-os/`) | medium |
+| 2 | ~~**Independent Engine, Full Local Model Discovery, Clean Chat Hub & K9**~~ **built (0.36.0, D52)** | Visible `llama.cpp` version + 1-click GitHub updates (numeric build order), recursive GGUF + split-shard + Ollama + `+ ADD MODEL FOLDER` discovery, clean chat rail (no external Hermes pollution + `CLEAN UP` bulk archive), and 1-click **SAVE TO BOOKSHELF** on any chat (secret-screened, byte-exact undo) | medium |
+| 3 | **S2 — Offline Local OCR (0.37.0)** | Scanned PDFs (CamScanner handouts, older filings) and images read offline via OS-native OCR (macOS Vision / Windows WinRT OCR + `pypdfium2`), wired into Sources, Quick Brief, and `--self-check` in CI. **Gate:** Wave 1 clean-machine walkthrough on M1 Mac & Windows PC → invite Wave 1 testers | medium |
+| 4 | **Wave 1 tester feedback loop** | Collect real reports via **FEEDBACK / REPORT** (email or 1-click Copy) and let tester pull decide the next expansion | ongoing |
 
 **Explicitly deferred until after Wave 1 feedback:** `P2`–`P4` device sync, `Y6` phone app, `U3` / `J1` / `M1` / `M2`
 scheduled helpers & meeting note-taker, `A3` task board, `O1` organization bookshelves, and paid code signing (`U1`).
@@ -75,7 +79,7 @@ package inside this repo (DECISIONS D2). The vault lives in the app's data folde
 | S3 | **Google Drive connector** (D22.5): Google Docs, Sheets and Slides read through the Drive API with the user's read-only consent, exported and indexed with the rest | A Google Doc's text is found by search — **pass** (8 Oct, v0.12.2: 10 of 13 Google Docs exported and searchable) |
 | K12 | **Long documents** (D23): split a textbook or long report into sections that tile its text, draft notes per section on the local model, check concept coverage, one inbox card per chapter, coverage map | A long document becomes per-chapter proposals with every section accounted for — **pass** (8 Oct, v0.13.0: outreach playbook 32 pages → 34 notes, 55/55 concepts; options lecture 55 pages → 12 notes, 36/36) |
 | K13 | **Review note by note** (D24): read each proposed note rendered, keep or drop it, edit it with a live preview, file only what was kept | Kept notes filed (edited ones marked), dropped ones not, undo exact — **pass** (9 Oct, v0.14.0, tests + browser at desktop and phone width) |
-| K9 | Work becomes knowledge: finished tasks propose a short record; chats get "save to Bookshelf" (D7 idea 3) | A finished task's record arrives in the inbox as a proposal |
+| K9 | Work becomes knowledge: chats get "Save to Bookshelf" (distilled or clean transcript, secret-screened, byte-exact undo); finished tasks propose a short record (D7 idea 3, D52) | **Chat save built (1 Dec, v0.36.0, D52)**; task-record proposals open until A3 |
 | ~~K10~~ | ~~Git-backed vault: each approved batch is a commit~~ — **dropped** (11 Oct, D30: the journal and the Y1 change log carry the history) | — |
 | K14 | **Meaning-based search** (D10's later step): notes and sources searched by meaning as well as keywords, used by search, briefing packs and Ask; embeddings rebuilt per device (D27.4) | A question worded differently from the note still finds it, and a wordy but wrong note no longer makes the briefing pack — **pass** (12 Oct, v0.21.0, D37: on the owner's notes, 21/23 differently worded questions find their note in the top 5 vs 2/23 by keywords; briefing packs right 6/6 vs 4/6, look-alike traps now empty) |
 | K11 | Ask: answers only from the vault, with citations and an honest empty answer (D7 idea 10) | A question with no matching notes gets "nothing in your notes" |

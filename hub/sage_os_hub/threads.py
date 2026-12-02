@@ -101,7 +101,10 @@ class Threads:
             if agent not in hub.agents:
                 continue
             for s in prof.get("sessions", []):
-                if s.get("archived"):
+                if s.get("archived") or s.get("parent_session_id"):
+                    continue
+                src = str(s.get("source") or "").lower()
+                if src in ("cron", "kanban", "worker", "subagent", "cli", "batch", "scheduled", "hook", "mcp", "internal"):
                     continue
                 ts = float(s.get("last_activity_at") or s.get("started_at") or 0)
                 out.append({"agent": agent, "sid": str(s["id"]), "title": s.get("title") or "untitled", "updated": ts,
@@ -110,9 +113,12 @@ class Threads:
         return out
 
     def adopt(self) -> None:
-        """Give every session without a thread its own (chats made before W3 or in the old panes)."""
+        """Give every Sage OS chat/Claude session without a thread its own. External Hermes state.db sessions are
+        never auto-adopted (D52): only Hermes chats started inside Sage OS appear in your chat rail."""
         known = self.by_pane()
         for s in self.sessions():
+            if s["agent"].startswith("hermes:"):
+                continue
             if f"{s['agent']}|{s['sid']}" in known:
                 continue
             self._save({"id": new_id("th_"), "title": s["title"] or "New chat", "pinned": False, "archived": False,
@@ -228,6 +234,19 @@ class Threads:
             return None
         return next((p.get("context") for p in t["parts"] if p["agent"] == agent and p["sid"] == sid), None)
 
+    def archive_many(self, ids: list[str], archived: bool = True) -> int:
+        """Bulk archive or unarchive threads (D52: quick clean-up of old/mystery chats)."""
+        count = 0
+        for tid in ids:
+            t = self.get(tid)
+            if t is None:
+                continue
+            if t["archived"] != bool(archived):
+                t["archived"] = bool(archived)
+                self._save(t)
+                count += 1
+        return count
+
     @staticmethod
     def transcript(parts_items: list[tuple[str, list[dict]]]) -> str:
         """The conversation so far, as plain text for the next AI: the last turns, newest kept when it's long."""
@@ -241,3 +260,19 @@ class Threads:
         lines = lines[-CONTEXT_TURNS:]
         text = "\n\n".join(lines)
         return text[-CONTEXT_CHARS:]
+
+    @staticmethod
+    def format_chat_note(title: str, parts_items: list[tuple[str, list[dict]]]) -> str:
+        """Clean markdown fallback when saving a conversation directly to Bookshelf without an LLM call."""
+        blocks = [f"## Conversation: {title}"]
+        for label, items in parts_items:
+            for it in items:
+                if it["kind"] == "user":
+                    txt = str(it["data"].get("text", "")).strip()
+                    if txt:
+                        blocks.append(f"**Question:** {txt}")
+                elif it["kind"] == "text":
+                    txt = str(it["data"].get("text", "")).strip()
+                    if txt:
+                        blocks.append(f"**{label}:**\n\n{txt}")
+        return "\n\n---\n\n".join(blocks)

@@ -28,7 +28,7 @@ macOS; nothing may assume this PC (no Hermes, GPU, drive letter or terminal requ
 lead or reviewer (D26).
 
 ### Where things are
-- **Code:** GitHub `nfihero/sage-os` (public). **Version 0.35.0** (tags through 0.35.0; **D51** narrowed Wave 1 focus: local-AI-first Bookshelf + map-reduce Quick Brief summarizer + two-card local first-run + clean tester surface + `site/index.html` GitHub Pages download page; next: **0.36.0** Local OCR `S2` before inviting Wave 1 testers). Screenshots: `?shot=<screen>` (incl. `?shot=brief`). The user pushes.
+- **Code:** GitHub `nfihero/sage-os` (public). **Version 0.36.0** (tags through 0.36.0; **D52**: independent engine with visible `llama.cpp` version + 1-click GitHub updates, recursive GGUF + split-shard + Ollama + `+ ADD MODEL FOLDER` local discovery, clean chat rail without external Hermes pollution + `CLEAN UP`, and K9 Save Chat to Bookshelf with secret screening & exact undo; **D51**: Quick Brief + Wave 1 download site live at `https://nfihero.github.io/sage-os/`; next: **0.37.0** Local OCR `S2` before inviting Wave 1 testers). Screenshots: `?shot=<screen>` (incl. `?shot=brief`, `?shot=models`). The user pushes.
 - **Data (D25):** `C:\Users\you\AppData\Roaming\Sage OS` = app data (databases, indexes, source copies, engine,
   Google client + token). The **Library** = `...\Sage OS\Library\Notes` (the vault, 56 approved notes) and
   `...\Library\Files` (empty so far). The Library is not in a synced folder yet. The old `sage-os\data` is

@@ -111,8 +111,10 @@ export type Hardware = { os: string; arch: string; ram_gb: number; ram_free_gb: 
   gpu: { vendor: string; name: string; vram_gb: number; driver?: string } | null };
 export type EngineJob = { started?: number; kind: string; target: string; total: number; done: number; state: "queued" | "running" | "done" | "failed" | "cancelled"; error: string | null };
 export type EngineModel = { id: string; label: string; starter?: boolean; note?: string; repo?: string; file?: string; path?: string; licence?: string;
-  size: number; fit: "fits" | "tight" | "too big"; need_gb: number; installed?: boolean };
-export type EnginePanel = { hardware: Hardware; binary: string | null; port: number; base_url: string;
+  folder?: string; source?: string; size: number; fit: "fits" | "tight" | "too big"; need_gb: number; installed?: boolean };
+export type EngineUpdateInfo = { current: string | null; current_build: number | null; latest: string | null; latest_build: number | null; update_available: boolean };
+export type EnginePanel = { hardware: Hardware; binary: string | null; binary_version?: string | null; binary_build?: number | null;
+  binary_pinned?: boolean; latest_release?: EngineUpdateInfo | null; model_dirs?: string[]; port: number; base_url: string;
   serving: { id: string; path: string; started: number; ready: boolean } | null; jobs: Record<string, EngineJob> };
 export type EngineState = EnginePanel & { catalog: EngineModel[]; local: EngineModel[]; disabled?: boolean;
   setup?: { model: string; step: "engine" | "model" | "start" | "loading" | "ready"; error: string | null } | null };

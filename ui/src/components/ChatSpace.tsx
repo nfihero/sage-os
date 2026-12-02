@@ -38,10 +38,10 @@ function group(rows: ThreadRow[], now: number): [string, ThreadRow[]][] {
   return Object.entries(g).filter(([, v]) => v.length);
 }
 
-export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModels, onConnect, onUsage, onBrief, onCloudStatus, aisVersion, pickAsk, onPickDone }: {
+export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModels, onConnect, onUsage, onBrief, onOpenNote, onCloudStatus, aisVersion, pickAsk, onPickDone }: {
   panels: Panels; openId: string | null; onOpen: (id: string | null) => void; onAnswering: (a: Answering) => void; onModels: () => void;
   onConnect: (s?: ConnectSection) => void; onUsage: () => void; onBrief?: (job: import("../types").BriefJob) => void;
-  onCloudStatus?: (hasCloud: boolean) => void; aisVersion: number; pickAsk: boolean; onPickDone: () => void;
+  onOpenNote?: (ref: string) => void; onCloudStatus?: (hasCloud: boolean) => void; aisVersion: number; pickAsk: boolean; onPickDone: () => void;
 }) {
   const now = useNow(30000);
   const [rows, setRows] = useState<ThreadRow[] | null>(null);
@@ -50,6 +50,8 @@ export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModel
   const [archived, setArchived] = useState(false);
   const [inArchive, setInArchive] = useState(0);          // shown when the chat list is empty (Mac test, D42)
   const [starting, setStarting] = useState(false);       // the "new chat with…" menu
+  const [selecting, setSelecting] = useState(false);     // D52: quick clean-up of old/mystery chats
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [rail, setRail] = useState(false);                // phone: the history list instead of the conversation
   const [err, setErr] = useState<string | null>(null);
 
@@ -84,6 +86,24 @@ export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModel
     } catch (e) { setErr(String((e as Error).message)); }
   };
 
+  const togglePick = (tid: string) => setPicked((prev) => {
+    const next = new Set(prev);
+    if (next.has(tid)) next.delete(tid); else next.add(tid);
+    return next;
+  });
+  const archivePicked = async () => {
+    const ids = [...picked];
+    if (!ids.length) return;
+    setErr(null);
+    try {
+      await post("/api/threads/archive-many", { ids, archived: !archived });
+      if (openId && picked.has(openId)) onOpen(null);
+      setPicked(new Set());
+      setSelecting(false);
+      loadList();
+    } catch (e) { setErr(String((e as Error).message)); }
+  };
+
   const nothing = rows !== null && ais !== null && rows.length === 0 && !q && !archived && ais.filter((a) => a.ready !== false).length === 0;
   useEffect(() => { if (nothing) onAnswering(null); }, [nothing]);
   // the left card's "Switch or connect an AI" (D42): no chat open -> the "new chat with" menu; nothing at all -> CONNECT
@@ -105,17 +125,26 @@ export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModel
   }
   if (nothing) return <FirstRun panels={panels} onModels={onModels} onConnect={onConnect} onConnected={loadAis} onBrief={onBrief} />;
 
+  const hermesRows = (rows ?? []).filter((r) => r.current.agent.startsWith("hermes:"));
+
   return (
     <section className="panel min-h-0 flex-1" style={{ flexDirection: "row" }} data-testid="chat-space">
       <aside className={`flex w-[250px] flex-none flex-col border-r border-cyan/20 ${rail || !openId ? "max-md:w-full max-md:border-r-0" : "max-md:hidden"}`} aria-label="Chat history">
         <div className="panel-head">
           <span className="tab">{archived ? "Archive" : "Chats"}</span>
           <Num className="text-[14px]">{rows?.length ?? ""}</Num>
+          {(rows?.length ?? 0) > 0 && (
+            <button className={`chip ml-auto h-6 ${selecting ? "amber" : "mute"}`}
+              onClick={() => { setSelecting(!selecting); setPicked(new Set()); }}
+              title="Select multiple chats to archive or clean up">
+              {selecting ? "DONE" : "CLEAN UP"}
+            </button>
+          )}
         </div>
         <div className="relative flex gap-1.5 px-2.5 pb-1.5 pt-2.5">
           <button className="chip h-7 flex-1 justify-center font-semibold" style={SOLID} onClick={() => setStarting(!starting)}
             aria-haspopup="menu" aria-expanded={starting}>+ NEW CHAT</button>
-          <button className={`chip h-7 ${archived ? "" : "mute"}`} onClick={() => { setArchived(!archived); onOpen(null); }}
+          <button className={`chip h-7 ${archived ? "" : "mute"}`} onClick={() => { setArchived(!archived); setSelecting(false); setPicked(new Set()); onOpen(null); }}
             title={archived ? "Back to your chats" : "Archived chats"}>{archived ? "← CHATS" : "ARCHIVE"}</button>
           {starting && <AiMenu ais={ais ?? []} title="New chat with" onPick={(a) => start(a)} onClose={() => setStarting(false)} onConnect={onConnect} />}
           {folderFor && (
@@ -128,6 +157,19 @@ export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModel
             </div>
           )}
         </div>
+        {selecting && (
+          <div className="mx-2.5 mb-1.5 flex flex-wrap items-center gap-1.5 border border-amber/35 bg-amber/5 px-2 py-1.5 text-[11px]">
+            <button className="text-cyan hover:underline" onClick={() => setPicked(new Set((rows ?? []).map((r) => r.id)))}>all</button>
+            {hermesRows.length > 0 && (
+              <button className="text-amber hover:underline" onClick={() => setPicked(new Set(hermesRows.map((r) => r.id)))}>
+                Hermes ({hermesRows.length})
+              </button>
+            )}
+            <button className="chip amber ml-auto h-6" disabled={picked.size === 0} onClick={archivePicked}>
+              {archived ? `RESTORE (${picked.size})` : `ARCHIVE (${picked.size})`}
+            </button>
+          </div>
+        )}
         <label className="mx-2.5 mb-1.5 flex items-center gap-1.5 border border-cyan/25 px-2 py-1 focus-within:border-cyan">
           <span className="text-mute" aria-hidden>⌕</span>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats" aria-label="Search chats"
@@ -144,9 +186,11 @@ export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModel
             <div key={name}>
               <div className="display mx-1.5 mb-1 mt-2.5 text-[10.5px] tracking-[.2em] text-mute">{name}</div>
               {list.map((r) => (
-                <button key={r.id} onClick={() => { onOpen(r.id); setRail(false); }} aria-current={r.id === openId}
-                  className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-px border-l-2 px-1.5 py-1.5 text-left ${r.id === openId ? "border-cyan bg-cyan/10" : "border-transparent hover:bg-cyan/5"}`}>
-                  <span className={`h-2 w-2 rounded-full ${dot(r.current.agent, r.current.label)} ${r.busy ? "pulse-amber" : ""}`} aria-hidden />
+                <button key={r.id} onClick={() => { if (selecting) togglePick(r.id); else { onOpen(r.id); setRail(false); } }} aria-current={r.id === openId}
+                  className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-px border-l-2 px-1.5 py-1.5 text-left ${r.id === openId && !selecting ? "border-cyan bg-cyan/10" : picked.has(r.id) ? "border-amber bg-amber/10" : "border-transparent hover:bg-cyan/5"}`}>
+                  {selecting
+                    ? <input type="checkbox" readOnly checked={picked.has(r.id)} className="accent-amber" />
+                    : <span className={`h-2 w-2 rounded-full ${dot(r.current.agent, r.current.label)} ${r.busy ? "pulse-amber" : ""}`} aria-hidden />}
                   <span className="copy truncate text-[13px] text-ink">{r.title}</span>
                   <Ago ts={r.updated} now={now} />
                   <span />
@@ -162,7 +206,7 @@ export default function ChatSpace({ panels, openId, onOpen, onAnswering, onModel
       <div className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${rail || !openId ? "max-md:hidden" : ""}`}>
         {err && <div className="mx-3 mt-2 border border-amber/50 px-2 py-1 text-[12px] text-amber">{err}</div>}
         {openId
-          ? <Conversation key={openId} id={openId} ais={ais ?? []} onChanged={loadList} onAnswering={onAnswering} onConnect={onConnect} onUsage={onUsage} pickAsk={pickAsk} onPickDone={onPickDone} onRail={() => setRail(true)}
+          ? <Conversation key={openId} id={openId} ais={ais ?? []} onChanged={loadList} onAnswering={onAnswering} onConnect={onConnect} onUsage={onUsage} onOpenNote={onOpenNote} pickAsk={pickAsk} onPickDone={onPickDone} onRail={() => setRail(true)}
               onGone={() => onOpen(null)} />
           : <div className="m-auto max-w-[420px] p-6 text-center">
               <p className="copy text-[14px] text-ink/80">Pick a chat on the left, or start a new one with any AI you have.</p>
@@ -320,9 +364,9 @@ function AiMenu({ ais, title, current, onPick, onClose, onConnect }: {
     </div>, document.body)}</>;
 }
 
-function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, pickAsk, onPickDone, onGone, onRail }: {
-  id: string; ais: AI[]; onChanged: () => void; onAnswering: (a: Answering) => void; onConnect: (s?: ConnectSection) => void; onUsage: () => void; pickAsk: boolean; onPickDone: () => void; onGone: () => void;
-  onRail: () => void;
+function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, onOpenNote, pickAsk, onPickDone, onGone, onRail }: {
+  id: string; ais: AI[]; onChanged: () => void; onAnswering: (a: Answering) => void; onConnect: (s?: ConnectSection) => void; onUsage: () => void;
+  onOpenNote?: (ref: string) => void; pickAsk: boolean; onPickDone: () => void; onGone: () => void; onRail: () => void;
 }) {
   const [t, setT] = useState<Thread | null>(null);
   const [live, setLive] = useState("");
@@ -331,11 +375,13 @@ function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, pic
   const [picking, setPicking] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [starters, setStarters] = useState<string[]>([]);   // U2: first questions from the person's own documents
+  const [savingNote, setSavingNote] = useState(false);       // K9: save chat into growing Bookshelf
+  const [savedNote, setSavedNote] = useState<{ uid: string; batch_id: string; distilled: boolean } | null>(null);
   useEffect(() => { if (pickAsk && t) { onPickDone(); setPicking(true); } }, [pickAsk, !!t]);
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => get<Thread>(`/api/threads/${id}`).then((x) => { setT(x); setBusy(x.parts[x.parts.length - 1]?.busy ?? false); })
     .catch((e) => { if (String(e.message).includes("no such")) onGone(); else setErr(String(e.message)); }), [id]);
-  useEffect(() => { setT(null); setLive(""); setNext(null); load(); }, [id]);
+  useEffect(() => { setT(null); setLive(""); setNext(null); setSavedNote(null); load(); }, [id]);
 
   const cur = t?.parts[t.parts.length - 1];
   const hermes = !!cur?.agent.startsWith("hermes:");
@@ -381,8 +427,23 @@ function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, pic
     setErr(null);
     try { await post(`/api/threads/${id}/edit`, body); await load(); onChanged(); } catch (e) { setErr(String((e as Error).message)); }
   };
+  const saveToShelf = async () => {
+    setSavingNote(true); setErr(null);
+    try {
+      const r = await post<{ uid: string; batch_id: string; distilled: boolean }>(`/api/threads/${id}/save-to-bookshelf`, {});
+      setSavedNote(r);
+    } catch (e) { setErr(String((e as Error).message)); }
+    setSavingNote(false);
+  };
+  const undoSaved = async () => {
+    if (!savedNote) return;
+    setErr(null);
+    try { await post(`/api/vault/batches/${encodeURIComponent(savedNote.batch_id)}/undo`); setSavedNote(null); }
+    catch (e) { setErr(String((e as Error).message)); }
+  };
   const showAi = next ?? cur;
   const claude = showAi.agent === "claude";
+  const hasMsgs = items.some((it) => it.kind === "user" || it.kind === "text");
   const banner = (
     <div className="relative flex flex-wrap items-center gap-2 border-b border-cyan/20 px-3 py-1.5">
       <div className="md:hidden"><button className="chip h-7" onClick={onRail} aria-label="Your chats">☰ CHATS</button></div>
@@ -398,9 +459,22 @@ function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, pic
             onKeyDown={(e) => { if (e.key === "Enter") { edit({ title: renaming }); setRenaming(null); } if (e.key === "Escape") setRenaming(null); }}
             onBlur={() => setRenaming(null)}
             className="copy min-w-0 flex-1 border border-cyan/40 bg-void/80 px-2 py-0.5 text-[13px] text-ink outline-none" />
-        : <span className="copy min-w-0 flex-1 truncate text-[13px] text-mute" title={t.title}>{t.title}</span>}
-      <span className="flex gap-1.5">
+        : <span className="copy min-w-[140px] flex-1 truncate text-[13px] text-mute" title={t.title}>{t.title}</span>}
+      <span className="flex flex-wrap gap-1.5">
         <Spend u={t.usage} onClick={onUsage} />
+        {hasMsgs && !savedNote && (
+          <button className="chip" disabled={savingNote || busy} onClick={saveToShelf}
+            title="Save a clean summary of this chat into your Bookshelf (can be undone)">
+            {savingNote ? "SAVING…" : "SAVE TO BOOKSHELF"}
+          </button>
+        )}
+        {savedNote && (
+          <>
+            <span className="chip" title={savedNote.distilled ? "Distilled and saved to Chats/" : "Saved to Chats/"}>✓ SAVED</span>
+            {onOpenNote && <button className="chip mute" onClick={() => onOpenNote(savedNote.uid)}>OPEN NOTE</button>}
+            <button className="chip mute" onClick={undoSaved}>UNDO</button>
+          </>
+        )}
         <button className="chip mute" onClick={() => setRenaming(t.title)}>RENAME</button>
         <button className={`chip ${t.pinned ? "amber" : "mute"}`} onClick={() => edit({ pinned: !t.pinned })}>{t.pinned ? "★ PINNED" : "☆ PIN"}</button>
         <button className="chip mute" onClick={() => edit({ archived: !t.archived })}>{t.archived ? "UNARCHIVE" : "ARCHIVE"}</button>

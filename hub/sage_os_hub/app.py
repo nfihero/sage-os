@@ -190,7 +190,8 @@ class Hub:
         self.reviews: dict[str, dict] = {}      # proposal id -> the review sent with its approval (one request)
         self.bookshelf_tools = BookshelfTools(self)
         self.engine = LocalEngine(cfg.engine_root, cfg.engine_port, cfg.engine_binary,
-                                  [Path(d) for d in cfg.engine_model_dirs], on_change=self.publish_engine_soon) \
+                                  [Path(d) for d in cfg.engine_model_dirs], on_change=self.publish_engine_soon,
+                                  hermes_home=cfg.hermes_home) \
             if cfg.engine_enabled else None
         # K14 (D37): meaning-based search; its own small llama-server on the CPU, vectors cached per computer
         embed = EmbedEngine(cfg.engine_root / "embed", cfg.engine_port + 1, cfg.engine_binary,
@@ -1002,6 +1003,21 @@ class EngineModel(BaseModel):
     model: str = Field(min_length=1, max_length=300)
 
 
+class ModelDirBody(BaseModel):
+    path: str | None = Field(default=None, max_length=1000)
+
+
+class ArchiveManyBody(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    archived: bool = True
+
+
+class SaveThreadBody(BaseModel):
+    folder: str = Field(default="Chats", min_length=1, max_length=200)
+    title: str | None = Field(default=None, max_length=120)
+    distill: bool = True
+
+
 class GameModeSettings(BaseModel):
     mode: str = Field(pattern="^(always|ask|never)$")
 
@@ -1655,6 +1671,44 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
         in_background(e.install_binary)
         return e.status()
 
+    @app.get("/api/engine/check-update")
+    async def engine_check_update(force: bool = False):
+        e = engine()
+        info = await asyncio.to_thread(e.check_update, force)
+        hub.panel("engine", e.status())
+        return info
+
+    @app.post("/api/engine/model-dirs", dependencies=W)
+    async def engine_add_model_dir(body: ModelDirBody | None = None):
+        e = engine()
+        path = (body.path if body else None) or None
+        if not path:
+            if not adddocs.PICKING.acquire(blocking=False):
+                raise HTTPException(409, "the folder picker is already open (it may be behind this window)")
+            try:
+                path = await asyncio.to_thread(adddocs.pick_folder)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise HTTPException(501, f"this computer's folder picker didn't open ({exc}); type the folder's path instead")
+            finally:
+                adddocs.PICKING.release()
+            if not path:
+                return {"cancelled": True}
+        try:
+            await asyncio.to_thread(e.add_model_dir, Path(path))
+        except EngineError as exc:
+            raise HTTPException(400, str(exc))
+        hub.panel("engine", e.status())
+        return await asyncio.to_thread(hub.engine_state)
+
+    @app.post("/api/engine/model-dirs/remove", dependencies=W)
+    async def engine_remove_model_dir(body: ModelDirBody):
+        e = engine()
+        if not body.path:
+            raise HTTPException(400, "path is required")
+        await asyncio.to_thread(e.remove_model_dir, body.path)
+        hub.panel("engine", e.status())
+        return await asyncio.to_thread(hub.engine_state)
+
     @app.post("/api/engine/download", dependencies=W)
     async def engine_download(body: EngineModel):
         e = engine()
@@ -2140,6 +2194,11 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
         spend = await asyncio.to_thread(hub.usage.for_chats, [p["pane"] for p in parts if p["pane"]])
         return t | {"parts": parts, "usage": spend}
 
+    @app.post("/api/threads/archive-many", dependencies=W)
+    async def threads_archive_many(body: ArchiveManyBody):
+        count = await asyncio.to_thread(hub.threads.archive_many, body.ids, body.archived)
+        return {"ok": True, "updated": count}
+
     @app.post("/api/threads/{tid}/edit", dependencies=W)
     async def thread_edit(body: ThreadEdit, tid: str = FPath(max_length=40)):
         try:
@@ -2148,6 +2207,85 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             raise HTTPException(404, "no such chat")
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+
+    @app.post("/api/threads/{tid}/save-to-bookshelf", dependencies=W)
+    async def thread_save_to_bookshelf(tid: str = FPath(max_length=40), body: SaveThreadBody | None = None):
+        """K9 (D52): save a conversation into the growing Bookshelf as a distilled note (or clean transcript
+        when no model is running), secret-screened and byte-exact undoable."""
+        b = body or SaveThreadBody()
+        t = await asyncio.to_thread(hub.threads.get, tid)
+        if t is None:
+            raise HTTPException(404, "no such chat")
+        parts_items = []
+        for p in t["parts"]:
+            c = hub.agents.get(p["agent"])
+            if c is None:
+                continue
+            try:
+                raw_items = await c.history(p["sid"])
+            except Exception:                         # noqa: BLE001
+                continue
+            norm_items = (
+                [it if "kind" in it else {"kind": "user" if it.get("role") == "user" else "text",
+                                          "data": {"text": str(it.get("content") or "")}}
+                 for it in raw_items if "kind" in it or it.get("role") in ("user", "assistant")]
+                if p["agent"].startswith("hermes:") else raw_items
+            )
+            parts_items.append((p["label"], norm_items))
+        transcript = Threads.transcript(parts_items)
+        if not transcript.strip():
+            raise HTTPException(400, "This chat has no messages to save yet.")
+
+        note_title = (b.title or t["title"] or "Saved chat").strip()[:120]
+        distilled = False
+        markdown = None
+        if b.distill:
+            provider, model = None, None
+            serving = hub.engine.serving if hub.engine else None
+            if serving and serving.get("ready"):
+                provider, model = hub.providers.get("engine"), serving["id"]
+            else:
+                # Privacy: never silently send a local chat to a cloud API. Allow Ollama (local),
+                # or the same cloud provider this thread already talked to.
+                last = t["parts"][-1] if t.get("parts") else {}
+                last_pid = last.get("provider") if last.get("agent") == "chat" else None
+                for pinfo in await provider_models():
+                    pid = pinfo["id"]
+                    if pid == "hermes-router" or not pinfo.get("models"):
+                        continue
+                    if pinfo.get("kind") == "local" or (last_pid and pid == last_pid):
+                        provider = hub.providers.get(pid)
+                        model = last.get("model") if pid == last_pid and last.get("model") else pinfo["models"][0]["id"]
+                        break
+            if provider and model:
+                try:
+                    markdown = await hub.briefs.distill_chat(provider, model, note_title, transcript)
+                    distilled = True
+                except Exception as exc:              # noqa: BLE001 -- fall back cleanly to formatted transcript
+                    log.warning("chat distill fallback for %s: %s", tid, exc)
+        if not markdown:
+            markdown = Threads.format_chat_note(note_title, parts_items)
+
+        change = {
+            "op": "create",
+            "folder": b.folder or "Chats",
+            "title": note_title,
+            "type": "note",
+            "tags": ["chat"],
+            "body": markdown,
+        }
+        try:
+            prop = await asyncio.to_thread(hub.writer.propose, f"chat:{tid}", f"Saved chat: {note_title}", [change])
+            batch = await asyncio.to_thread(hub.writer.approve, prop["id"], "Saved chat to Bookshelf")
+        except SensitiveContent as exc:
+            raise HTTPException(409, str(exc))
+        except ProposalError as exc:
+            raise HTTPException(400, str(exc))
+        uid = prop["changes"][0]["uid"]
+        saved_path = prop["preview"][0]["path"] if prop.get("preview") else None
+        hub.refresh_vault()
+        hub.event("knowledge", "bookshelf", "chat.saved", {"thread": tid, "uid": uid, "batch": batch["id"]})
+        return {"uid": uid, "batch_id": batch["id"], "path": saved_path, "title": note_title, "distilled": distilled}
 
     @app.post("/api/threads/{tid}/send", dependencies=W)
     async def thread_send(body: ThreadSend, tid: str = FPath(max_length=40)):
