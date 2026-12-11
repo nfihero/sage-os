@@ -12,6 +12,20 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-10
+
+Duplicate-model fix, one-click local chat, and IDE-style workspace with live Planet Card actions and docked Terminal (D53).
+**Gate: 378 Linux pytest passed (6 new tests in `test_ide_workspace.py`), UI build clean, visually verified at 1440×900, 1366×768 and 375×812.**
+
+### Added
+- **IDE-style docked Terminal (`AgentTerminal`):** Collapsible terminal beneath the chat composer with **THINKING & WORK** (live thinking stream + every tool action and result, grouped and collapsible per turn) and an opt-in **ENGINE LOGS** tab (`GET /api/engine/logs`) showing raw `llama-server` output.
+- **Live Planet Card agent actions:** Wired `useOrbState` directly into `AgentPanel` so the WebGL planet ripples on every thinking/answer chunk and launches satellites on every tool call, paired with a live action pill, glowing active capability chips (`search notes`, `read sources`, `propose notes`), and a recent **Agent actions** ticker.
+- **One-click Start & Chat:** On-disk local models now appear directly in the AI picker (`GET /api/ais`), `POST /api/threads` auto-starts `llama-server`, `MODELS` cards offer **START & CHAT** / **CHAT →**, and the Planet Card shows a 1-click **START `<model>` & CHAT** button when no model is running.
+- **Live thinking stream:** `ChatConnector` now streams both OpenAI/llama.cpp `reasoning_content` and `<think>`/`<thought>` blocks as live `thinking_delta` frames and persists them to `chat_items`, and waits smoothly while a newly started local model finishes loading into memory.
+
+### Fixed
+- **Duplicate local models in MODELS:** `LocalEngine.local_models()` now deduplicates by normalized path (`normcase`), inode/hardlink `(st_dev, st_ino)`, and `(label, size, 4KB GGUF header)` signature across Hugging Face snapshots, manual folders, and installed catalog files, and widens split-shard grouping to 4- or 5-digit `-` or `_` shards.
+
 ## [0.36.0] — 2026-12-01
 
 Independent engine & full local model discovery, visible llama.cpp updates, clean chat hub, and Save Chat to Bookshelf (K9, D52).

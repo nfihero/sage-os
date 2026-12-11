@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { post } from "./api";
 import { useHub } from "./useHub";
 import { useTheme } from "./theme";
 import TopBar from "./components/TopBar";
@@ -127,6 +128,16 @@ export default function App() {
     const r = await askLocal(panels, q);
     if (r.id) { setChatOpen(r.id); setTab("home"); } else setAskErr(r.error ?? "couldn't start the chat");
   };
+  // D53: 1-click Start & Chat from Planet Card or MODELS — POST /api/threads auto-starts the local engine
+  const startLocalChat = async (modelId: string) => {
+    setAskErr(null);
+    const th = await post<{ id: string }>("/api/threads", { agent: "chat", provider: "engine", model: modelId });
+    setModels(false);
+    setChatOpen(th.id);
+    setView("home");
+    setTab("home");
+    setAisVersion((v) => v + 1);
+  };
   // W3 (D39): one chat space for every AI; the left panel follows whichever AI answers the open chat
   const shown: AgentKey = answering?.agent === "claude" ? "claude" : "local";
   const conversation = (
@@ -138,7 +149,7 @@ export default function App() {
     </div>
   );
   const agentPanel = <AgentPanel agent={shown} answering={answering} panels={panels} lowPower={lowPower} onModels={() => setModels(true)}
-    onSwitch={() => { setTab("home"); setPickAsk(true); }} onConnect={() => setConnect("any")} />;
+    onSwitch={() => { setTab("home"); setPickAsk(true); }} onConnect={() => setConnect("any")} onStartLocal={startLocalChat} />;
   const search = <LibrarySearch panels={panels} onOpenNote={openNote} onOpenSource={openSource} onAsk={ask} />;
   const hermesRan = panels.health?.gateway.state === "up" || panels.health?.gateway.state === "down";
   const local = <LocalPane sessions={panels.sessions ?? []} board={panels.board} runs={panels.hermes_runs ?? {}} compact={phone} lowPower={lowPower}
@@ -232,7 +243,7 @@ export default function App() {
       {reporting && <Report onClose={() => setReporting(false)} />}
       {devices && <Devices onClose={() => setDevices(false)} />}
       {usage && <UsageScreen onClose={() => setUsage(false)} onConnect={() => { setUsage(false); setConnect("any"); }} />}
-      {models && <Models panel={panels.engine} game={panels.gamemode} onClose={() => setModels(false)} onConnect={() => setConnect("any")} />}
+      {models && <Models panel={panels.engine} game={panels.gamemode} onClose={() => setModels(false)} onConnect={() => setConnect("any")} onStartChat={startLocalChat} />}
       {agentsOpen && <Agents panel={panels.agents_trust} librarian={panels.librarian} onClose={() => setAgentsOpen(false)} />}
       <Guide open={booting ? null : guide} panels={panels} onClose={() => setGuide(null)} onBookshelf={() => setShelf(true)} />
       {openTask && <TaskDrawer id={openTask} onClose={() => setOpenTask(null)} onOpen={setOpenTask} />}

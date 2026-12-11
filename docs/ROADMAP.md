@@ -5,19 +5,19 @@ starts. No dates; the order is the plan. Source: the design doc
 ([Sage OS — Design](https://claude.ai/code/artifact/af65a0a6-433a-48c3-b841-33d7aedab899)), extended
 on 30 Sep 2026 with the Bookshelf track.
 
-## The plan (1 Dec 2026 — DECISIONS D51, D52)
+## The plan (10 Dec 2026 — DECISIONS D51, D52, D53)
 
-**Direction (D51, D52):** Narrow Wave 1 around a sharp, independent, offline-ready hub for students and white-collar/finance
-knowledge workers: **local-AI-first private Bookshelf + two-speed document summarizer (Quick Brief + Deep Digest)**,
-combining any local models, external tools/chats, and documents into one growing user-approved knowledge base, with
-offline OCR before inviting Wave 1 testers.
+**Direction (D51, D52, D53):** Narrow Wave 1 around a sharp, independent, offline-ready hub for students and white-collar/finance
+knowledge workers: **local-AI-first private Bookshelf + IDE-style local chat + two-speed document summarizer (Quick Brief + Deep Digest)**,
+combining any local models, connected read-only sources (Google Drive), and documents into one growing user-approved knowledge base.
 
 **Done so far:** Windows & Apple Silicon Mac app with signed auto-updates (W1, F1); Bookshelf with semantic search,
 review, undo, Deep Digests, and briefing packs (K1–K14); one chat space (W3); connect guides, keychain secrets, and
 cost tracking (D40, Y2); onboarding pass (O0); pairing foundation (P1); **Quick Brief document summarizer, clean
 local-first tester surface, two-card local first-run, and live GitHub Pages download site (`https://nfihero.github.io/sage-os/`, 0.35.0, D51)**;
 **independent engine (`llama.cpp` version + 1-click update, recursive GGUF + Ollama + `+ ADD MODEL FOLDER` discovery),
-clean chat hub (`CLEAN UP`, no external Hermes session pollution), and K9 Save Chat to Bookshelf (0.36.0, D52)**.
+clean chat hub (`CLEAN UP`, no external Hermes session pollution), and K9 Save Chat to Bookshelf (0.36.0, D52)**;
+**duplicate-model fix, 1-click Start & Chat, live Planet Card actions, and docked IDE Terminal (0.37.0, D53)**.
 
 **Next, in order (Wave 1 tester launch):**
 
@@ -25,8 +25,10 @@ clean chat hub (`CLEAN UP`, no external Hermes session pollution), and K9 Save C
 |---|---|---|---|
 | 1 | ~~**Wave 1 Focus + Quick Brief + Download Page**~~ **built (0.35.0, D51)** | Local-AI-first surface (cloud AIs & `$ USAGE` in Settings; unfinished pairing & Hermes/Systems hidden), two-card local model first-run, map-reduce **Quick Brief** (*Executive Brief*, *Study Guide*, *Financial / Filing*) with 1-click Save to Bookshelf + exact undo, and a live GitHub Pages download site (`https://nfihero.github.io/sage-os/`) | medium |
 | 2 | ~~**Independent Engine, Full Local Model Discovery, Clean Chat Hub & K9**~~ **built (0.36.0, D52)** | Visible `llama.cpp` version + 1-click GitHub updates (numeric build order), recursive GGUF + split-shard + Ollama + `+ ADD MODEL FOLDER` discovery, clean chat rail (no external Hermes pollution + `CLEAN UP` bulk archive), and 1-click **SAVE TO BOOKSHELF** on any chat (secret-screened, byte-exact undo) | medium |
-| 3 | **S2 — Offline Local OCR (0.37.0)** | Scanned PDFs (CamScanner handouts, older filings) and images read offline via OS-native OCR (macOS Vision / Windows WinRT OCR + `pypdfium2`), wired into Sources, Quick Brief, and `--self-check` in CI. **Gate:** Wave 1 clean-machine walkthrough on M1 Mac & Windows PC → invite Wave 1 testers | medium |
-| 4 | **Wave 1 tester feedback loop** | Collect real reports via **FEEDBACK / REPORT** (email or 1-click Copy) and let tester pull decide the next expansion | ongoing |
+| 3 | ~~**Duplicate-Model Fix, 1-Click Local Chat & IDE Workspace**~~ **built (0.37.0, D53)** | Deduplicated local GGUFs across HF snapshots/hardlinks/folders; 1-click **START & CHAT** from Planet Card, AI picker, and MODELS; live WebGL Planet Card pulses/satellites & action ticker; docked collapsible **TERMINAL** beneath chat showing live thinking stream, per-turn tool actions & results, and toggled raw `llama-server` engine logs | medium |
+| 4 | **Google Drive Read-Only Connect + Inbox Ingestion (0.38.0)** | One-click read-only **Sign in with Google** (no Drive for desktop required) to connect chosen Drive folders; new or changed files automatically get a local **Quick Brief** card in the **Inbox** ready to approve into the Bookshelf or dismiss | medium |
+| 5 | **S2 — Offline Local OCR (0.39.0)** | Scanned PDFs (CamScanner handouts, older filings) and images read offline via OS-native OCR (macOS Vision / Windows WinRT OCR + `pypdfium2`), wired into Sources, Quick Brief, and `--self-check` in CI. **Gate:** Wave 1 clean-machine walkthrough on M1 Mac & Windows PC → invite Wave 1 testers | medium |
+| 6 | **Wave 1 tester feedback loop** | Collect real reports via **FEEDBACK / REPORT** (email or 1-click Copy) and let tester pull decide the next expansion | ongoing |
 
 **Explicitly deferred until after Wave 1 feedback:** `P2`–`P4` device sync, `Y6` phone app, `U3` / `J1` / `M1` / `M2`
 scheduled helpers & meeting note-taker, `A3` task board, `O1` organization bookshelves, and paid code signing (`U1`).

@@ -3,6 +3,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Briefing, ChatItem } from "../types";
 import { clock } from "../util";
+import AgentTerminal, { toolActionLabel } from "./AgentTerminal";
 import { briefingFor, ReadingStrip, ReadingToggle, useReading } from "./Reading";
 
 type Tone = "orange" | "cyan";
@@ -15,12 +16,14 @@ export const SAFE_MD: Components = {
     ? <a href={href} target="_blank" rel="noreferrer noopener">{children}</a> : <span title={href}>{children}</span>,
 };
 
-/** One transcript + composer. Items are the durable history; `live` is the streaming tail. */
-export default function ChatView({ items, live, busy, tone, placeholder, onSend, onStop, disabled, banner, chat, suggestions }: {
-  items: ChatItem[]; live: string; busy: boolean; tone: Tone; placeholder: string;
+/** One transcript + composer, with an optional IDE-style AgentTerminal docked underneath (D53). */
+export default function ChatView({ items, live, liveThinking, busy, tone, placeholder, onSend, onStop, disabled, banner, chat, suggestions, showTerminal, isLocal }: {
+  items: ChatItem[]; live: string; liveThinking?: string; busy: boolean; tone: Tone; placeholder: string;
   onSend: (text: string) => Promise<void>; onStop?: () => void; disabled?: string | null; banner?: React.ReactNode;
   chat?: string | null;     // pane id: shows the K8 Reading strips and toggle for this chat
   suggestions?: string[];   // U2: first questions to ask, shown while the chat is empty
+  showTerminal?: boolean;   // D53: IDE-style terminal beneath the chat for thinking, actions, and engine logs
+  isLocal?: boolean;
 }) {
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -38,10 +41,16 @@ export default function ChatView({ items, live, busy, tone, placeholder, onSend,
     return out;
   }, [items, reading.state]);
 
+  // When the IDE terminal is docked below, thinking streams and raw tool results live there so the chat stays readable.
+  const visibleItems = useMemo(
+    () => (showTerminal ? items.filter((it) => it.kind !== "thinking" && it.kind !== "tool_result") : items),
+    [items, showTerminal],
+  );
+
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, live, reading.state]);
+  }, [visibleItems, live, reading.state]);
 
   const submit = async () => {
     const t = text.trim();
@@ -61,7 +70,7 @@ export default function ChatView({ items, live, busy, tone, placeholder, onSend,
       {banner}
       <div ref={scroller} className="panel-body flex flex-col gap-2.5 text-[13.5px] leading-relaxed"
         onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
-        {items.length === 0 && !live && (suggestions?.length
+        {visibleItems.length === 0 && !live && (suggestions?.length
           ? <div className="m-auto flex max-w-[560px] flex-col items-center gap-2 text-center" data-testid="starters">
               <div className="copy text-[13px] text-mute">Try asking</div>
               {suggestions.map((q) => (
@@ -70,14 +79,18 @@ export default function ChatView({ items, live, busy, tone, placeholder, onSend,
               ))}
             </div>
           : <div className="m-auto text-mute">No messages yet.</div>)}
-        {items.map((it) => (
+        {visibleItems.map((it) => (
           <div key={it.id} className="chat-in">
-            <Item it={it} tone={tone} />
+            <Item it={it} tone={tone} compactTools={!!showTerminal} />
             {chat && strips.has(it.id) && <ReadingStrip b={strips.get(it.id)!} chat={chat} />}
           </div>
         ))}
         {live && <div className={`md ${tone === "orange" ? "md-orange" : ""}`}><Markdown remarkPlugins={[remarkGfm]} components={SAFE_MD}>{live}</Markdown><span className="caret" /></div>}
-        {busy && !live && <div className={`text-[12px] ${tone === "orange" ? "glow-orange" : "glow-cyan"}`}>working<span className="dots" /></div>}
+        {busy && !live && (
+          <div className={`text-[12px] ${tone === "orange" ? "glow-orange" : "glow-cyan"}`}>
+            {liveThinking ? "thinking" : "working"}<span className="dots" />
+          </div>
+        )}
       </div>
       <div className={`border-t p-2 ${tone === "orange" ? "border-orange/30" : "border-cyan/25"}`}>
         {err && <div className="mb-1 text-[12px] text-red">{err}</div>}
@@ -97,11 +110,12 @@ export default function ChatView({ items, live, busy, tone, placeholder, onSend,
           )}
         </div>
       </div>
+      {showTerminal && <AgentTerminal items={items} liveThinking={liveThinking ?? ""} busy={busy} isLocal={isLocal} />}
     </div>
   );
 }
 
-function Item({ it, tone }: { it: ChatItem; tone: Tone }) {
+function Item({ it, tone, compactTools }: { it: ChatItem; tone: Tone; compactTools?: boolean }) {
   const [open, setOpen] = useState(false);
   const d = it.data ?? {};
   switch (it.kind) {
@@ -121,6 +135,14 @@ function Item({ it, tone }: { it: ChatItem; tone: Tone }) {
         </button>
       );
     case "tool_use":
+      if (compactTools) {
+        return (
+          <div className="inline-flex items-center gap-1.5 border border-cyan/25 bg-cyan/[.04] px-2 py-0.5 font-mono text-[11.5px] text-cyan/90">
+            <span>▸</span>
+            <span>{toolActionLabel(String(d.tool ?? "tool"), d.input)}</span>
+          </div>
+        );
+      }
       return (
         <div className="cursor-pointer border-l-2 border-cyan/30 pl-2 text-[12px]" onClick={() => setOpen(!open)}>
           <span className="text-cyan">▸ {d.tool}</span> <span className="font-mono text-ink/70">{String(d.summary ?? "").slice(0, 160)}</span>

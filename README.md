@@ -67,6 +67,9 @@ data stays (see *Where your data lives* below) until you delete that folder your
 
 ## What it does
 
+- **IDE-style local chat & 1-click start (v0.37.0, D53):** start any on-disk local model and open a chat in one click
+  from the Planet Card, the AI picker, or **MODELS**; watch live agent actions on the WebGL planet card and inspect
+  live thinking, tool calls, and optional raw `llama-server` logs in the collapsible **TERMINAL** beneath the chat.
 - **Independent engine, full local model discovery & Save Chat to Bookshelf (v0.36.0, D52):** visible `llama.cpp`
   build version with 1-click GitHub updates (numeric build order); automatic recursive discovery of GGUF & split-shard
   models across LM Studio, Ollama, Hugging Face cache, Jan, GPT4All, Hermes + persistent **+ ADD MODEL FOLDER**;

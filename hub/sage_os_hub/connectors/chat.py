@@ -133,6 +133,30 @@ class ChatConnector(AgentConnector):
         if t and not t.done():
             t.cancel()
 
+    async def _ensure_engine_ready(self, sid: str, model_id: str) -> None:
+        """If this chat targets the local engine, start the model if needed and wait until llama-server is ready."""
+        e = getattr(self.hub, "engine", None)
+        if not e or not e.binary():
+            return
+        gm = getattr(self.hub, "gamemode", None)
+        paused = bool(gm and gm.paused)
+        if not e.serving or (not paused and e.serving.get("id") != model_id):
+            self.hub.publish({"t": "chat", "pane": self.pane(sid), "op": "thinking_delta",
+                              "text": f"Starting local model {model_id}...\n"})
+            await asyncio.to_thread(e.start, model_id)
+            self.hub.panel("engine", e.status())
+        if e.serving and not e.serving.get("ready"):
+            self.hub.publish({"t": "chat", "pane": self.pane(sid), "op": "thinking_delta",
+                              "text": "Loading model into memory...\n"})
+            deadline = time.time() + 120
+            while time.time() < deadline:
+                ready = await asyncio.to_thread(e.check_ready)
+                if ready:
+                    self.hub.panel("engine", e.status())
+                    return
+                await asyncio.sleep(0.5)
+            raise AgentError("Local model took too long to finish loading. Check MODELS or Engine Logs.")
+
     async def _run(self, s: dict, msgs: list[dict]):
         sid, started = s["id"], time.time()
         provider = self.hub.providers.get(s["provider"])
@@ -141,12 +165,19 @@ class ChatConnector(AgentConnector):
         try:
             if provider is None:
                 raise AgentError(f"model provider {s['provider']!r} is no longer configured")
+            if s["provider"] == "engine":
+                await self._ensure_engine_ready(sid, s["model"])
             for _ in range(MAX_ROUNDS):
+                spent["thought"] = ""
                 try:
                     text, calls = await self._complete(provider, s["model"], msgs, tools, spent)
                 except _ToolsUnsupported:
                     tools = None                     # some models/servers can't do function calls: answer without
+                    spent["thought"] = ""
                     text, calls = await self._complete(provider, s["model"], msgs, None, spent)
+                thought = (spent.get("thought") or "").strip()
+                if thought:
+                    self._item(sid, "thinking", {"text": thought[:16000]})
                 if text.strip():
                     self._item(sid, "text", {"text": text})
                 if not calls:
@@ -186,7 +217,8 @@ class ChatConnector(AgentConnector):
             self.publish()
 
     async def _complete(self, provider, model: str, msgs: list[dict], tools, spent: dict | None = None) -> tuple[str, list[dict]]:
-        """One streamed completion. -> (assistant text, tool calls). Text deltas stream to the pane; the tokens the
+        """One streamed completion. -> (assistant text, tool calls). Text deltas stream to the pane; thinking
+        (reasoning_content or <think> blocks) streams as thinking_delta for the IDE terminal; the tokens the
         provider reports (or an estimate) are added to `spent`."""
         key = provider.key()
         body = {"model": model, "messages": msgs, "stream": True}
@@ -195,6 +227,7 @@ class ChatConnector(AgentConnector):
         if tools:
             body["tools"] = tools
         text, calls, reported, finish = "", {}, None, None
+        reasoning = ""
         think = ThinkFilter()
         sid = next((k for k, t in self.tasks.items() if t is asyncio.current_task()), None)
         async with httpx.AsyncClient(timeout=httpx.Timeout(30, read=600)) as c:
@@ -225,8 +258,17 @@ class ChatConnector(AgentConnector):
                     for ch in chunk.get("choices") or []:
                         finish = ch.get("finish_reason") or finish
                         d = ch.get("delta") or {}
-                        if d.get("content"):                 # thinking (reasoning_content, <thought> blocks) is not the reply
+                        r_delta = d.get("reasoning_content") or d.get("reasoning")
+                        if r_delta:
+                            reasoning += r_delta
+                            if sid:
+                                self.hub.publish({"t": "chat", "pane": self.pane(sid), "op": "thinking_delta", "text": r_delta})
+                        if d.get("content"):                 # thinking (<thought>/<think> blocks) goes to the terminal, not the reply
+                            prev_t = len(think.thought)
                             shown = think.feed(d["content"])
+                            t_delta = think.thought[prev_t:]
+                            if t_delta and sid:
+                                self.hub.publish({"t": "chat", "pane": self.pane(sid), "op": "thinking_delta", "text": t_delta})
                             text += shown
                             if sid and shown:
                                 self.hub.publish({"t": "chat", "pane": self.pane(sid), "op": "delta", "text": shown})
@@ -238,19 +280,25 @@ class ChatConnector(AgentConnector):
                             fn = tc.get("function") or {}
                             slot["function"]["name"] += fn.get("name") or ""
                             slot["function"]["arguments"] += fn.get("arguments") or ""
+        prev_t = len(think.thought)
         tail = think.flush()
+        t_tail = think.thought[prev_t:]
+        if t_tail and sid:
+            self.hub.publish({"t": "chat", "pane": self.pane(sid), "op": "thinking_delta", "text": t_tail})
         if tail:
             text += tail
             if sid:
                 self.hub.publish({"t": "chat", "pane": self.pane(sid), "op": "delta", "text": tail})
+        total_thought = (reasoning + ("\n" if reasoning and think.thought else "") + think.thought).strip()
         if spent is not None:
-            spent["finish"], spent["thought_only"] = finish, bool(think.thought.strip()) and not text.strip()
+            spent["thought"] = total_thought
+            spent["finish"], spent["thought_only"] = finish, bool(total_thought) and not text.strip()
             if reported and (reported.get("prompt_tokens") or reported.get("completion_tokens")):
                 spent["in"] += int(reported.get("prompt_tokens") or 0)
                 spent["out"] += int(reported.get("completion_tokens") or 0)
             else:                                    # the provider didn't say: estimate from the text (D40)
                 spent["in"] += sum(len(str(m.get("content") or "")) for m in msgs) // 4
-                spent["out"] += (len(text) + sum(len(c["function"]["arguments"]) for c in calls.values())) // 4
+                spent["out"] += (len(text) + len(total_thought) + sum(len(c["function"]["arguments"]) for c in calls.values())) // 4
                 spent["estimated"] = True
         return text, [calls[i] for i in sorted(calls)]
 

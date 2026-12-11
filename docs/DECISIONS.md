@@ -1284,4 +1284,27 @@ review.
   5. **Explicit hub framing:** Pair D51's sharp Wave 1 entry point (local-AI-first Quick Brief + Bookshelf) with Sage OS's identity as an independent agent harness/hub combining local models, external tools/chats, and documents into one growing, user-approved knowledge base.
 - **Revisit if:** users want an explicit opt-in "Import past Hermes chats" button, or need custom `llama-server` flags (context size, flash attention) exposed in **MODELS**.
 
+## D53 — One-click local chat, duplicate-model fix, and IDE-style workspace (live Planet Card + docked Terminal)
+
+- **Date / by:** 2026-12-10, owner (testing v0.36.0 on PC: single Hugging Face Qwen4 download appeared twice in MODELS; starting a local model took too many screens; local chat should feel like an IDE with visible planet-card agent actions and a terminal underneath showing thinking & work; next pass v0.38.0 adds Google Drive OAuth read-only connect + Inbox Quick Brief ingestion, moving Offline OCR to v0.39.0)
+- **Status:** accepted; built in `0.37.0`.
+- **Why:**
+  1. On Windows (where Hugging Face cache snapshots often copy files instead of symlinking, or paths differ by drive case/hardlinks), `LocalEngine.local_models()` could list the same GGUF twice; 4-digit/underscore split shards were also missed by `SHARD_RE`.
+  2. Starting a local model required jumping across 3 surfaces (`MODELS` → `START` → close → `+ NEW CHAT` → pick model), and on-disk local models didn't even appear in the AI picker until manually started.
+  3. Reasoning models' `reasoning_content` / `<think>` streams were dropped instead of streamed live, `AgentPanel` didn't wire `useOrbState` pulses/satellites to the WebGL planet, and there was no IDE terminal separating thinking/tool work from the chat reply.
+- **Decision:**
+  1. **Strict duplicate-model deduplication:** Deduplicate `local_models()` by `os.path.normcase`, inode `(st_dev, st_ino)` for hardlinks, and `(label.lower(), size, first_4KB_header)` signature across all roots and installed catalog files; widen `SHARD_RE` to match 4- or 5-digit `-` or `_` shards.
+  2. **One-click Start & Chat everywhere:**
+     - `GET /api/ais` includes on-disk local models (that fit) under *On this computer* with `loaded: false`.
+     - `POST /api/threads` auto-starts `llama-server` when opening a chat with an on-disk local model, and `ChatConnector._ensure_engine_ready` waits for a loading model instead of erroring.
+     - **MODELS** cards offer **START & CHAT** (starts model, opens chat, closes modal in one click) and **CHAT →** when already running.
+     - The **Planet Card** shows a primary **START `<model>` & CHAT** button when no model is loaded.
+  3. **IDE-style local chat workspace:**
+     - Stream both `reasoning_content`/`reasoning` and `<think>`/`<thought>` blocks as live `thinking_delta` frames and persist `thinking` items in `chat_items`.
+     - Wire `useOrbState` directly into `AgentPanel`: the WebGL planet pulses on every thinking/answer chunk and launches orbiting satellites on every tool call; a live action pill, glowing capability chips, and a 3-item **Agent actions** ticker show work in real time.
+     - Dock a collapsible **TERMINAL** beneath the chat composer (`AgentTerminal.tsx`) with **THINKING & WORK** (live thinking stream + per-turn collapsible actions & results) and an opt-in **ENGINE LOGS** tab (`GET /api/engine/logs`, tailing up to 64 KB of `server.log`).
+  4. **Updated release sequence:** `0.37.0` (this pass) → `0.38.0` (Google Drive read-only OAuth connect + automatic Inbox Quick Brief cards for new/changed files) → `0.39.0` (Offline Local OCR `S2`) → clean-machine walkthrough → Wave 1 tester invites.
+- **Revisit if:** users want resizable drag-handles on the docked terminal or per-model context-length presets right inside the terminal header.
+
+
 

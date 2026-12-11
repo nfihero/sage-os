@@ -123,12 +123,24 @@ class Job:
                 "error": self.error, "started": self.started}
 
 
-SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})$", re.I)
+SHARD_RE = re.compile(r"[-_](\d{4,5})-of-(\d{4,5})$", re.I)
 BUILD_TAG_RE = re.compile(r"(?:\b|[_-])b(\d{3,6})\b", re.I)
 LLAMACPP_NUM_RE = re.compile(r"llamacpp[^0-9]*(\d{3,6})", re.I)
 VERSION_OUT_RE = re.compile(r"version:\s*(\d{3,6})\b", re.I)
 _VERSION_CACHE: dict[tuple[str, float], str | None] = {}
 SKIP_WALK_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".Trash", "blobs"}
+
+
+def _norm_path(p: Path) -> str:
+    return os.path.normcase(str(p))
+
+
+def _file_head(p: Path, n: int = 4096) -> bytes:
+    try:
+        with open(p, "rb") as f:
+            return f.read(n)
+    except OSError:
+        return b""
 
 
 def _build_num(text: str) -> int | None:
@@ -431,7 +443,22 @@ class LocalEngine:
         """GGUF files already on this computer: Sage OS folder, config model_dirs, user-added folders,
         and auto-detected common folders (LM Studio, Hugging Face, Jan, GPT4All, Hermes, Ollama)."""
         hw = self.hardware()
-        catalog_files = {(self.models_dir / m["file"]).resolve() for m in self.catalog() if (self.models_dir / m["file"]).is_file()}
+        catalog_files: set[str] = set()
+        seen_inodes: set[tuple[int, int]] = set()
+        seen_sigs: set[tuple[str, int, bytes]] = set()
+        for m in self.catalog():
+            cp = self.models_dir / m["file"]
+            if cp.is_file():
+                try:
+                    rcp = cp.resolve()
+                    catalog_files.add(_norm_path(rcp))
+                    cst = rcp.stat()
+                    if cst.st_ino:
+                        seen_inodes.add((cst.st_dev, cst.st_ino))
+                    seen_sigs.add((cp.stem.lower(), cst.st_size, _file_head(rcp)))
+                except OSError:
+                    pass
+
         roots: list[tuple[str, Path]] = []
         roots.append(("Sage OS", self.models_dir))
         for d in self.configured_model_dirs:
@@ -442,9 +469,9 @@ class LocalEngine:
         roots.extend(common_model_dirs(self.hermes_home))
 
         out: list[dict] = []
-        seen_files: set[Path] = set()
+        seen_files: set[str] = set()
         seen_ids: set[str] = set()
-        seen_dirs: set[Path] = set()
+        seen_dirs: set[str] = set()
         max_scan_dirs = 4000
 
         for source_label, root_dir in roots:
@@ -462,10 +489,11 @@ class LocalEngine:
                 except OSError:
                     dns[:] = []
                     continue
-                if rd in seen_dirs or (len(rd.parts) - base_depth) > 6 or len(seen_dirs) >= max_scan_dirs:
+                nrd = _norm_path(rd)
+                if nrd in seen_dirs or (len(rd.parts) - base_depth) > 6 or len(seen_dirs) >= max_scan_dirs:
                     dns[:] = []
                     continue
-                seen_dirs.add(rd)
+                seen_dirs.add(nrd)
                 dns[:] = sorted(d for d in dns if d not in SKIP_WALK_DIRS and not d.startswith("."))
 
                 ggufs = sorted(f for f in fns if f.lower().endswith(".gguf"))
@@ -476,10 +504,14 @@ class LocalEngine:
                     p = cur_dir / fn
                     try:
                         rp = p.resolve()
-                        if rp in seen_files or rp in catalog_files or not rp.is_file():
+                        nrp = _norm_path(rp)
+                        if nrp in seen_files or nrp in catalog_files or not rp.is_file():
                             continue
                         st = rp.stat()
                     except OSError:
+                        continue
+                    ino = (st.st_dev, st.st_ino) if st.st_ino else None
+                    if ino and ino in seen_inodes:
                         continue
                     stem = p.stem
                     size = st.st_size
@@ -490,20 +522,35 @@ class LocalEngine:
                         if shard_idx != 1:
                             continue
                         prefix = stem[:sm.start()]
+                        sep = stem[sm.start()]
+                        width = len(sm.group(1))
                         total_size = 0
                         for k in range(1, shard_total + 1):
-                            sp = cur_dir / f"{prefix}-{k:05d}-of-{shard_total:05d}{p.suffix}"
+                            sp = cur_dir / f"{prefix}{sep}{k:0{width}d}-of-{shard_total:0{width}d}{p.suffix}"
                             if sp.is_file():
                                 try:
-                                    total_size += sp.stat().st_size
-                                    seen_files.add(sp.resolve())
+                                    rsp = sp.resolve()
+                                    sst = rsp.stat()
+                                    total_size += sst.st_size
+                                    seen_files.add(_norm_path(rsp))
+                                    if sst.st_ino:
+                                        seen_inodes.add((sst.st_dev, sst.st_ino))
                                 except OSError:
                                     pass
                         size = total_size or size
                         label = prefix
                     else:
                         label = stem
-                    seen_files.add(rp)
+                    sig = (label.lower(), size, _file_head(rp))
+                    if sig in seen_sigs:
+                        seen_files.add(nrp)
+                        if ino:
+                            seen_inodes.add(ino)
+                        continue
+                    seen_sigs.add(sig)
+                    seen_files.add(nrp)
+                    if ino:
+                        seen_inodes.add(ino)
                     mid = "file:" + label
                     if mid in seen_ids:
                         mid = f"file:{cur_dir.name}/{label}"
@@ -527,9 +574,17 @@ class LocalEngine:
 
         # Also surface local Ollama GGUF models directly (works even when Ollama daemon is stopped).
         for om in scan_ollama_models(hw=hw):
-            rp = Path(om["path"]).resolve()
-            if rp not in seen_files and om["id"] not in seen_ids:
-                seen_files.add(rp)
+            try:
+                rp = Path(om["path"]).resolve()
+                nrp = _norm_path(rp)
+                st = rp.stat()
+                ino = (st.st_dev, st.st_ino) if st.st_ino else None
+            except OSError:
+                continue
+            if nrp not in seen_files and (not ino or ino not in seen_inodes) and om["id"] not in seen_ids:
+                seen_files.add(nrp)
+                if ino:
+                    seen_inodes.add(ino)
                 seen_ids.add(om["id"])
                 out.append(om)
 
@@ -773,6 +828,27 @@ class LocalEngine:
                 proc.wait(10)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+    def tail_log(self, lines: int = 200) -> dict:
+        """Last N lines of llama-server's log (bounded to 64 KB) for the IDE terminal's Engine Logs toggle."""
+        n = min(max(int(lines), 1), 500)
+        log_file = self.root / "server.log"
+        out: list[str] = []
+        if log_file.is_file():
+            try:
+                size = log_file.stat().st_size
+                with open(log_file, "rb") as f:
+                    if size > 65536:
+                        f.seek(size - 65536)
+                        f.readline()  # discard partial first line
+                    raw = f.read().decode("utf-8", errors="replace")
+                out = raw.splitlines()[-n:]
+            except OSError:
+                out = []
+        with self.lock:
+            running = bool(self.serving and (not self.proc or self.proc.poll() is None))
+            model = self.serving["id"] if self.serving else None
+        return {"lines": out, "running": running, "model": model}
 
 
 def safe_extract(archive: Path, dest: Path):

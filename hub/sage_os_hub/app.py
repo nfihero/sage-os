@@ -1678,6 +1678,12 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
         hub.panel("engine", e.status())
         return info
 
+    @app.get("/api/engine/logs")
+    def engine_logs(lines: int = Query(default=200, ge=1, le=500)):
+        if not hub.engine:
+            return {"lines": [], "running": False, "model": None}
+        return hub.engine.tail_log(lines)
+
     @app.post("/api/engine/model-dirs", dependencies=W)
     async def engine_add_model_dir(body: ModelDirBody | None = None):
         e = engine()
@@ -2118,8 +2124,10 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
 
     @app.get("/api/ais")
     async def ais():
-        """Every AI a chat can talk to right now: running models on any provider, Claude Code, Hermes profiles."""
+        """Every AI a chat can talk to right now: running models, on-disk local models (auto-start on pick),
+        Claude Code, and Hermes profiles."""
         out = []
+        engine_seen: set[str] = set()
         for p in await provider_models():
             if p["id"] == "hermes-router":           # Hermes' own router serves Hermes, not Sage's chats
                 continue
@@ -2132,8 +2140,31 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
                                 "kind": "cloud", "where": where, "name": m["name"], "note": m["note"], "first": m["first"]})
                 continue
             for m in p["models"]:
+                if p["id"] == "engine":
+                    engine_seen.add(m["id"])
                 out.append({"agent": "chat", "provider": p["id"], "model": m["id"], "label": ai_label("chat", m["id"], p["label"]),
-                            "kind": p.get("kind", "local"), "where": where, "first": True})
+                            "kind": p.get("kind", "local"), "where": where, "first": True,
+                            "note": "running now" if p["id"] == "engine" else None,
+                            "loaded": True if p["id"] == "engine" else None})
+        # Surface on-disk local models directly in the AI picker so starting a local chat is one click (D53).
+        if hub.engine and hub.engine.binary():
+            def _on_disk():
+                rows = [m for m in hub.engine.catalog() if m.get("installed") and not m.get("micro") and m.get("fit") != "too big"]
+                rows += [m for m in hub.engine.local_models() if m.get("fit") != "too big"]
+                return rows
+            for m in await asyncio.to_thread(_on_disk):
+                mid = m["id"]
+                if mid in engine_seen:
+                    continue
+                engine_seen.add(mid)
+                out.append({
+                    "agent": "chat", "provider": "engine", "model": mid,
+                    "label": ai_label("chat", m.get("label") or mid, "Local"),
+                    "kind": "local", "where": "this computer",
+                    "name": m.get("label") or mid,
+                    "note": "on disk · starts automatically",
+                    "loaded": False, "first": True,
+                })
         c = hub.agents.get("claude")
         if c is not None:
             out.append({"agent": "claude", "provider": None, "model": None, "label": "Claude Code", "kind": "cloud",
@@ -2169,6 +2200,16 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
 
     @app.post("/api/threads", dependencies=W)
     async def threads_new(body: NewThread):
+        # One-click local chat (D53): if the user picks an on-disk local model, start llama-server automatically.
+        if body.agent == "chat" and body.provider == "engine" and body.model and hub.engine and hub.engine.binary():
+            serving = hub.engine.serving
+            if not serving or serving.get("id") != body.model:
+                try:
+                    await asyncio.to_thread(hub.engine.start, body.model)
+                    hub.panel("engine", hub.engine.status())
+                    hub.event("system", "engine", "engine.started", {"model": body.model})
+                except EngineError as exc:
+                    raise HTTPException(400, str(exc))
         sid, label, model = await open_part(body)
         return await asyncio.to_thread(lambda: hub.threads.create(body.agent, sid, label, model, provider=body.provider))
 

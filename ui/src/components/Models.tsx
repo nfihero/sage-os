@@ -17,8 +17,9 @@ const FIT_WHY: Record<string, string> = {
 /** Models (D22.3, refined in D49): pick a model that runs on this computer. What's running now first, two
  *  recommendations, then every model as a card that says what it's good for, how it runs here, and one action.
  *  Details (source, licence, memory) sit in each card's tooltip; game mode folds away at the bottom. */
-export default function Models({ panel, game, onClose, onConnect }: {
+export default function Models({ panel, game, onClose, onConnect, onStartChat }: {
   panel?: EnginePanel; game?: GameModePanel; onClose: () => void; onConnect?: () => void;
+  onStartChat?: (modelId: string) => Promise<void> | void;
 }) {
   const [state, setState] = useState<EngineState | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
@@ -86,9 +87,18 @@ export default function Models({ panel, game, onClose, onConnect }: {
     .sort((a, b) => Number(!!b.installed) - Number(!!a.installed) || (a.fit === b.fit ? a.size - b.size : a.fit === "fits" ? -1 : 1));
   const tooBig = catalog.filter((m) => !pickIds.has(m.id) && m.fit === "too big" && !micro(m));
   const cloud = providers.filter((p) => p.kind === "cloud");
+  const startAndChat = async (modelId: string) => {
+    setErr(null);
+    if (onStartChat) {
+      try { await onStartChat(modelId); } catch (e) { setErr(String((e as Error).message)); }
+      return;
+    }
+    await act("/api/engine/start", { model: modelId });
+  };
   const card = (m: EngineModel, extra?: { tag: string; why: string }) => (
     <ModelCard key={m.id} m={m} pick={extra} serving={serving?.id} ready={!!serving?.ready} canRun={!!s?.binary} job={jobs[`model:${m.id}`]}
-      onStart={() => act("/api/engine/start", { model: m.id })} onStop={() => act("/api/engine/stop")}
+      onStart={() => startAndChat(m.id)} onChat={onStartChat ? () => startAndChat(m.id) : undefined}
+      onStop={() => act("/api/engine/stop")}
       onDownload={() => act("/api/engine/download", { model: m.id })} onCancel={() => act("/api/engine/cancel", { key: `model:${m.id}` })} />
   );
 
@@ -244,9 +254,9 @@ function label(catalog: EngineModel[], id: string) {
   return catalog.find((m) => m.id === id)?.label ?? id;
 }
 
-function ModelCard({ m, pick, serving, ready, canRun, job, onStart, onStop, onDownload, onCancel }: {
+function ModelCard({ m, pick, serving, ready, canRun, job, onStart, onChat, onStop, onDownload, onCancel }: {
   m: EngineModel; pick?: { tag: string; why: string }; serving?: string; ready: boolean; canRun: boolean; job?: EngineJob;
-  onStart: () => void; onStop: () => void; onDownload: () => void; onCancel: () => void;
+  onStart: () => void; onChat?: () => void; onStop: () => void; onDownload: () => void; onCancel: () => void;
 }) {
   const have = m.installed ?? false;
   const running = serving === m.id;
@@ -269,10 +279,13 @@ function ModelCard({ m, pick, serving, ready, canRun, job, onStart, onStop, onDo
       <div className="mt-auto flex items-center gap-2 pt-1">
         {running ? <>
           <span className="copy text-[12.5px] text-cyan">{ready ? "Running now" : <>Loading<span className="dots" /></>}</span>
-          <button className="chip mute ml-auto" onClick={onStop}>STOP</button>
+          {onChat && <button className="chip ml-auto h-7 px-3 font-semibold" style={SOLID} onClick={onChat}>CHAT →</button>}
+          <button className={`chip mute ${onChat ? "" : "ml-auto"}`} onClick={onStop}>STOP</button>
         </> : have ? (
-          <button className="chip h-8 px-4" style={pick ? SOLID : undefined} disabled={!canRun || big} onClick={onStart}
-            title={!canRun ? "The program that runs models installs with your first download" : big ? FIT_WHY["too big"] : "Load it and start answering"}>START</button>
+          <button className="chip h-8 px-4 font-semibold" style={pick ? SOLID : undefined} disabled={!canRun || big} onClick={onStart}
+            title={!canRun ? "The program that runs models installs with your first download" : big ? FIT_WHY["too big"] : "Start this model and open a chat in one click"}>
+            {onChat ? "START & CHAT" : "START"}
+          </button>
         ) : <JobOrButton job={job} label={`DOWNLOAD · ${gb(m.size)}`} onStart={onDownload} onCancel={onCancel} disabled={big} primary={!!pick} />}
       </div>
     </div>

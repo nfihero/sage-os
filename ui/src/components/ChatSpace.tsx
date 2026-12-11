@@ -12,7 +12,7 @@ import { Ago, Num } from "./Readout";
 /** W3 (D39): one chat space for every AI. A history rail of every conversation (whichever AI it was with), and the
  *  open conversation with a picker that hands the next reply to another AI, who is given the conversation so far.
  *  On a fresh install with no AI at all, the first-run canvas instead. */
-export type Answering = { agent: string; label: string; model: string | null; local: boolean } | null;
+export type Answering = { agent: string; label: string; model: string | null; local: boolean; pane?: string | null } | null;
 
 const DAY = 86400;
 const SOLID = { background: "var(--color-cyan)", color: "var(--color-void)" };   // .chip (unlayered) would win over bg-/text- utilities
@@ -370,6 +370,7 @@ function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, onO
 }) {
   const [t, setT] = useState<Thread | null>(null);
   const [live, setLive] = useState("");
+  const [liveThinking, setLiveThinking] = useState("");
   const [busy, setBusy] = useState(false);
   const [next, setNext] = useState<AI | null>(null);        // another AI picked for the next reply
   const [picking, setPicking] = useState(false);
@@ -381,28 +382,30 @@ function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, onO
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => get<Thread>(`/api/threads/${id}`).then((x) => { setT(x); setBusy(x.parts[x.parts.length - 1]?.busy ?? false); })
     .catch((e) => { if (String(e.message).includes("no such")) onGone(); else setErr(String(e.message)); }), [id]);
-  useEffect(() => { setT(null); setLive(""); setNext(null); setSavedNote(null); load(); }, [id]);
+  useEffect(() => { setT(null); setLive(""); setLiveThinking(""); setNext(null); setSavedNote(null); load(); }, [id]);
 
   const cur = t?.parts[t.parts.length - 1];
   const hermes = !!cur?.agent.startsWith("hermes:");
   useEffect(() => {
     if (!cur) return;
-    onAnswering({ agent: (next ?? cur).agent, label: (next ?? cur).label, model: (next ?? cur).model, local: isLocal((next ?? cur).label) });
-  }, [cur?.agent, cur?.label, next]);
+    onAnswering({ agent: (next ?? cur).agent, label: (next ?? cur).label, model: (next ?? cur).model, local: isLocal((next ?? cur).label), pane: cur.pane });
+  }, [cur?.agent, cur?.label, cur?.pane, next]);
   useEffect(() => {
     if (!cur?.pane) return;
     return onChat((f) => {
       if (f.pane !== cur.pane) return;
       if (f.op === "delta") { setLive((l) => l + f.text); setBusy(true); }
+      else if (f.op === "thinking_delta") { setLiveThinking((l) => l + f.text); setBusy(true); }
       else if (f.op === "item") {
         setT((x) => x && { ...x, parts: x.parts.map((p, i) => i === x.parts.length - 1 ? { ...p, items: [...p.items, f.item] } : p) });
-        if (f.item.kind === "text" || f.item.kind === "tool_use" || f.item.data?.turn_end) setLive("");
+        if (f.item.kind === "thinking") setLiveThinking("");
+        if (f.item.kind === "text" || f.item.kind === "tool_use" || f.item.data?.turn_end) { setLive(""); setLiveThinking(""); }
         if (f.item.data?.turn_end) { setBusy(false); onChanged(); }
       } else if (f.op === "status") {
         const done = f.status === "idle";
         setBusy(!done);
-        if (done) { setLive(""); load(); onChanged(); }
-      } else if (f.op === "error") { setBusy(false); load(); }
+        if (done) { setLive(""); setLiveThinking(""); load(); onChanged(); }
+      } else if (f.op === "error") { setBusy(false); setLiveThinking(""); load(); }
     });
   }, [cur?.pane]);
 
@@ -488,7 +491,8 @@ function Conversation({ id, ais, onChanged, onAnswering, onConnect, onUsage, onO
     </div>
   );
   return (
-    <ChatView items={items} live={live} busy={busy} tone={claude ? "orange" : "cyan"} banner={banner} chat={cur.pane} suggestions={starters}
+    <ChatView items={items} live={live} liveThinking={liveThinking} busy={busy} tone={claude ? "orange" : "cyan"} banner={banner} chat={cur.pane} suggestions={starters}
+      showTerminal isLocal={isLocal(showAi.label)}
       placeholder={`Message ${showAi.agent === "chat" ? shortModel(showAi.model ?? "") : showAi.label}… (Enter to send)`}
       onSend={async (text) => {
         const switching = next;

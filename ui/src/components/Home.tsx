@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { get, post } from "../api";
-import type { ClaudePanel, Panels, SearchResult, SemanticPanel, SourceHit } from "../types";
+import type { ClaudePanel, EngineModel, EngineState, Panels, SearchResult, SemanticPanel, SourceHit } from "../types";
+import { useOrbState } from "../useOrbState";
 import type { Answering } from "./ChatSpace";
 import { isMac, shortModel, useNow } from "../util";
 import Orb from "./LazyOrb";
@@ -16,11 +17,18 @@ import { UsageBars } from "./Usage";
 export type AgentKey = "local" | "claude";
 
 const GB = 1024;
+const SOLID = { background: "var(--color-cyan)", color: "var(--color-void)" };
 
-/** Left: the AI answering you, as a planet with its facts, and one button to switch to another or connect one. */
-export function AgentPanel({ agent, answering, panels, lowPower, onModels, onSwitch, onConnect }: {
+const CAP_TOOLS: [string, string[]][] = [
+  ["search notes", ["search_notes", "read_note"]],
+  ["read sources", ["search_sources", "read_source"]],
+  ["propose notes", ["propose_note", "list_proposals"]],
+];
+
+/** Left: the AI answering you, as a planet with live agent actions, its facts, and one-click local start. */
+export function AgentPanel({ agent, answering, panels, lowPower, onModels, onSwitch, onConnect, onStartLocal }: {
   agent: AgentKey; answering: Answering; panels: Panels; lowPower?: boolean; onModels: () => void;
-  onSwitch: () => void; onConnect: () => void;
+  onSwitch: () => void; onConnect: () => void; onStartLocal?: (modelId: string) => Promise<void> | void;
 }) {
   const engine = panels.engine?.serving;
   const chats = panels.chat?.sessions ?? [];
@@ -32,23 +40,69 @@ export function AgentPanel({ agent, answering, panels, lowPower, onModels, onSwi
   const waiting = answering === null && !engine;                       // a fresh install: no AI yet (D39)
   const cloud = !!answering && answering.agent !== "claude" && !answering.local;
 
-  const state = agent === "claude"
-    ? (claude?.sessions.some((s) => s.status === "waiting") ? "waiting" : claude?.sessions.some((s) => s.status === "running") ? "streaming" : "idle")
-    : (chats.some((s) => s.status === "running") ? "streaming" : engine && !engine.ready ? "thinking" : "idle");
+  const [quickModel, setQuickModel] = useState<EngineModel | null>(null);
+  const [startingQuick, setStartingQuick] = useState(false);
+
+  // When no local model is running, find one on-disk model so the planet card offers 1-click Start & Chat (D53).
+  useEffect(() => {
+    if (engine || cloud || agent === "claude") { setQuickModel(null); return; }
+    let alive = true;
+    get<EngineState>("/api/engine").then((s) => {
+      if (!alive || !s.binary || s.disabled) { setQuickModel(null); return; }
+      const installed = [...(s.local ?? []), ...(s.catalog ?? []).filter((m) => m.installed && !(m as any).micro)]
+        .filter((m) => m.fit !== "too big");
+      setQuickModel(installed[0] ?? null);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [!!engine, cloud, agent, panels.engine?.binary]);
+
+  const panePrefix = answering?.pane ?? (agent === "claude" ? "claude:" : "chat:");
+  const claudeWaiting = agent === "claude" && !!claude?.sessions.some((s) => s.status === "waiting");
+  const baseBusy = agent === "claude"
+    ? !!claude?.sessions.some((s) => s.status === "running")
+    : chats.some((s) => s.status === "running") || (!!engine && !engine.ready);
+  const orb = useOrbState(waiting ? null : panePrefix, { busy: baseBusy, waiting: claudeWaiting });
+
+  const state = waiting ? "idle" : (engine && !engine.ready && !cloud && agent === "local") ? "thinking" : orb.state;
   const label = waiting ? "NO MODEL YET" : agent === "claude"
-    ? (state === "waiting" ? "WAITING ON YOU" : state === "streaming" ? "WORKING" : "IDLE")
-    : cloud ? (state === "streaming" ? "ANSWERING" : "IDLE")
-    : (aside ? "PAUSED FOR A GAME" : !engine ? "NOT LOADED" : state === "thinking" ? "LOADING" : state === "streaming" ? "ANSWERING" : "IDLE");
+    ? (state === "waiting" ? "WAITING ON YOU" : orb.activeTool ? orb.activeTool.name.toUpperCase() : state === "streaming" ? "WORKING" : orb.thinking ? "THINKING" : "IDLE")
+    : cloud ? (orb.activeTool ? "USING TOOL" : orb.thinking ? "THINKING" : state === "streaming" ? "ANSWERING" : "IDLE")
+    : (aside ? "PAUSED FOR A GAME" : !engine ? "NOT LOADED" : !engine.ready ? "LOADING" : orb.activeTool ? "USING TOOL" : orb.thinking ? "THINKING" : state === "streaming" ? "ANSWERING" : "IDLE");
   const title = waiting ? "Waiting" : agent === "claude" ? "Claude Code" : cloud ? answering!.label.split(" · ")[0] : "Local model";
+
+  const runQuick = async () => {
+    if (!quickModel || !onStartLocal) return;
+    setStartingQuick(true);
+    try { await onStartLocal(quickModel.id); } finally { setStartingQuick(false); }
+  };
 
   return (
     <div className="flex min-h-0 flex-col gap-3" data-tour="agent">
       <section className={`panel min-h-0 ${agent === "claude" ? "claude" : ""}`} style={{ flex: "none" }}>
-        <div className="panel-head"><span className={`tab ${waiting ? "!bg-mute" : ""}`}>{title}</span></div>
+        <div className="panel-head">
+          <span className={`tab ${waiting ? "!bg-mute" : ""}`}>{title}</span>
+          {(orb.activeTool || orb.thinking || state === "streaming") && (
+            <span className="ml-auto font-mono text-[10.5px] uppercase tracking-[.14em] text-cyan">
+              {orb.activeTool ? "action" : orb.thinking ? "thinking" : "live"}
+            </span>
+          )}
+        </div>
         <div className="panel-body flex flex-col items-center gap-3 [--orb:min(200px,22vh)]">
           <div className={waiting ? "opacity-40" : ""}>{/* only the planet dims while there's no AI; the button stays bright */}
-            <Orb id={agent === "claude" ? "claude" : "local"} state={waiting ? "idle" : state} tone={agent === "claude" ? "claude" : "accent"} size="var(--orb)" lowPower={lowPower || waiting} />
+            <Orb id={agent === "claude" ? "claude" : "local"} state={state} pulse={orb.pulse} tool={orb.tool}
+              tone={agent === "claude" ? "claude" : "accent"} size="var(--orb)" lowPower={lowPower || waiting} />
           </div>
+
+          {/* Live agent action pill right beneath the planet (D53) */}
+          {!waiting && (orb.activeTool || orb.thinking) && (
+            <div className="flex w-full items-center gap-2 border border-cyan/45 bg-cyan/10 px-2.5 py-1 font-mono text-[11px] text-cyan" data-testid="orb-live-action">
+              <span className="h-1.5 w-1.5 flex-none rounded-full bg-cyan pulse-amber" />
+              <span className="min-w-0 flex-1 truncate">
+                {orb.activeTool ? orb.activeTool.label : "thinking…"}
+              </span>
+            </div>
+          )}
+
           <div className="readout w-full text-[12px]">
             <Row k="State" v={label} hot={!["IDLE", "NOT LOADED", "NO MODEL YET"].includes(label)} />
             {waiting ? null : agent === "claude" ? <>
@@ -64,11 +118,35 @@ export function AgentPanel({ agent, answering, panels, lowPower, onModels, onSwi
               <Row k="Chats" v={String(chats.length)} />
             </>}
           </div>
+
           {!waiting && !cloud && agent === "local" && (
             <div className="flex w-full flex-wrap gap-1">
-              {["search notes", "read sources", "propose notes"].map((t) => <span key={t} className="chip mute">{t}</span>)}
+              {CAP_TOOLS.map(([cap, tools]) => {
+                const hot = !!orb.activeTool && tools.includes(orb.activeTool.name);
+                return (
+                  <span key={cap} className={`chip ${hot ? "border-cyan bg-cyan/15 text-cyan shadow-[0_0_10px_rgba(61,255,139,.25)]" : "mute"}`}>
+                    {hot && "▸ "}{cap}
+                  </span>
+                );
+              })}
             </div>
           )}
+
+          {/* Recent agent actions ticker (D53) */}
+          {!waiting && orb.recentActions.length > 0 && (
+            <div className="flex w-full flex-col gap-1 border-t border-cyan/15 pt-2 font-mono text-[11px]" data-testid="orb-actions">
+              <div className="kicker"><span>Agent actions</span><span>{orb.recentActions.length}</span></div>
+              {orb.recentActions.slice(0, 3).map((a) => (
+                <div key={a.id} className="flex items-center gap-1.5 truncate">
+                  <span className={a.error ? "text-red" : a.done ? "text-cyan" : "text-amber"}>
+                    {a.error ? "✕" : a.done ? "✓" : "◌"}
+                  </span>
+                  <span className={`min-w-0 flex-1 truncate ${a.done ? "text-ink/75" : "text-cyan"}`} title={a.label}>{a.label}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {!waiting && <div className="w-full border-t border-cyan/15 pt-2">
             {agent === "claude" ? <>
               <div className="kicker"><span>Subscription</span><span>usage</span></div>
@@ -82,7 +160,17 @@ export function AgentPanel({ agent, answering, panels, lowPower, onModels, onSwi
           </div>}
           {waiting && <p className="copy m-0 text-center text-[12px] text-mute">The planet lights up when an AI is ready to talk.</p>}
           {!waiting && !cloud && agent === "local" && !engine && !aside && (
-            <button className="chip w-full justify-center" onClick={onModels}>START A MODEL (MODELS)</button>
+            quickModel && onStartLocal ? (
+              <div className="flex w-full flex-col gap-1">
+                <button className="chip h-8 w-full justify-center font-semibold" style={SOLID} disabled={startingQuick} onClick={runQuick}
+                  title={`Start ${quickModel.label} and open a chat in one click`}>
+                  {startingQuick ? "STARTING…" : `START ${shortModel(quickModel.label).slice(0, 18).toUpperCase()} & CHAT`}
+                </button>
+                <button className="text-[11px] text-mute hover:text-cyan" onClick={onModels}>all local models →</button>
+              </div>
+            ) : (
+              <button className="chip w-full justify-center" onClick={onModels}>START A MODEL (MODELS)</button>
+            )
           )}
           <div className="flex w-full flex-col gap-1.5" data-testid="switch-ai">
             <button className="chip h-8 w-full justify-center" onClick={waiting ? onConnect : onSwitch}
