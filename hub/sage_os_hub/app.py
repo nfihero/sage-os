@@ -56,7 +56,9 @@ from .knowledge.briefing import Briefings
 from .knowledge.digest import Digests, readable_title
 from .knowledge.summarize import Briefs, STYLES as BRIEF_STYLES, ScannedDocumentError, inspect_file
 from .knowledge.builder import NoteBuilder, source_path
+from .browser_fill import BrowserAutoFiller, install_chromium_fallback
 from .knowledge.gdrive import DriveError, GoogleDrive
+from .knowledge.gmail import GmailWatcher
 from .knowledge.proposals import IMPORTER
 from .knowledge.sources import SourceLibrary, SourceSpec
 from .knowledge.tools import BookshelfTools
@@ -171,7 +173,9 @@ class Hub:
         self.briefings = Briefings(cfg.store.with_name("briefings.db"), self)
         self.digests = Digests(cfg.store.with_name("digest.db"), self)
         self.briefs = Briefs(self.store.db, self.store.lock, self)
+        self.browser_filler = BrowserAutoFiller(cfg.data_dir)
         self.swarms = SwarmEngine(self.store.db, self.store.lock, self)
+        self.gmail = GmailWatcher(self.drive, self.store.db, self.store.lock, self)
         # Y1.4: changes to synced tables are logged alongside the row (sync/changelog.py)
         self.changelogs = {
             "hub.db": ChangeLog(self.store.db, "hub.db", self.device.id, self.store.lock),
@@ -839,6 +843,17 @@ class Hub:
         self.publish_engine_soon()
         self.semantic.wake.set()
 
+    async def watch_gmail(self):
+        """Periodically check read-only Gmail for confirmations/interviews matching tracked applications (D56)."""
+        await asyncio.sleep(30)
+        while True:
+            try:
+                if self.drive.gmail_connected:
+                    await asyncio.to_thread(self.gmail.sync_now)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("gmail watch skipped: %s", exc)
+            await asyncio.sleep(600)
+
     async def find_ollama(self):
         """Ollama already running on this computer becomes a chat provider by itself (D39)."""
         if "ollama" in self.providers:
@@ -1066,6 +1081,18 @@ class GoogleFoldersBody(BaseModel):
     folders: list[str] = Field(min_length=1, max_length=50)
 
 
+class GoogleConnectBody(BaseModel):
+    include_gmail: bool = True
+
+
+class GoogleClientBody(BaseModel):
+    json_text: str = Field(min_length=20, max_length=20000)
+
+
+class CandidateProfileBody(BaseModel):
+    profile: dict = Field(default_factory=dict)
+
+
 class EngineModel(BaseModel):
     model: str = Field(min_length=1, max_length=300)
 
@@ -1251,6 +1278,7 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             tasks.append(asyncio.create_task(hub.reviewer.run(), name="reviewer"))
             tasks.append(asyncio.create_task(hub.semantic.run(), name="semantic"))
             tasks.append(asyncio.create_task(hub.find_ollama(), name="ollama"))
+            tasks.append(asyncio.create_task(hub.watch_gmail(), name="gmail"))
             if hub.engine:
                 tasks.append(asyncio.create_task(hub.gamemode.run(), name="gamemode"))
             tasks += [asyncio.create_task(c, name=f"{a.id}-bg") for a in hub.agents.values() for c in a.background()]
@@ -2112,7 +2140,69 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
         except ValueError as exc:
             raise HTTPException(400, str(exc))
 
-    # -- Google Drive (D22.5) ---------------------------------------------------------------------------
+    @app.get("/api/swarms/profile")
+    async def swarms_profile_get():
+        return await asyncio.to_thread(hub.swarms.get_profile)
+
+    @app.post("/api/swarms/profile", dependencies=W)
+    async def swarms_profile_save(body: CandidateProfileBody):
+        return await asyncio.to_thread(hub.swarms.save_profile, body.profile)
+
+    @app.get("/api/swarms/skills")
+    async def swarms_skills_list():
+        return {"skills": await asyncio.to_thread(hub.swarms.discover_skills)}
+
+    @app.post("/api/swarms/applications/{aid}/autofill", dependencies=W)
+    async def swarms_app_autofill(aid: str):
+        """Launch the user's default browser visibly (Chromium fallback) and auto-fill an approved application packet.
+        Never clicks Submit and never bypasses logins or CAPTCHAs."""
+        try:
+            app_row = await asyncio.to_thread(hub.swarms.get_application, aid)
+        except KeyError:
+            raise HTTPException(404, "no such application")
+        if app_row["status"] == "pending_approval":
+            raise HTTPException(400, "Approve this application in your Inbox before opening browser auto-fill.")
+        if app_row["status"] == "rejected":
+            raise HTTPException(400, "This application was rejected.")
+        if not app_row.get("url"):
+            raise HTTPException(400, "This application doesn't have an apply URL yet.")
+        profile = await asyncio.to_thread(hub.swarms.get_profile)
+        merged_fields = dict(app_row.get("fields") or {})
+        for pk, label in (
+            ("full_name", "Full Name"), ("email", "Email"), ("phone", "Phone"),
+            ("linkedin", "LinkedIn"), ("portfolio", "Portfolio"), ("university", "University"),
+            ("major", "Major"), ("gpa", "GPA"), ("graduation_year", "Expected Graduation"),
+            ("location", "Location"), ("work_authorization", "Work Authorization"),
+        ):
+            if profile.get(pk) and (not merged_fields.get(label) or "[confirm]" in str(merged_fields.get(label)).lower()):
+                merged_fields[label] = profile[pk]
+        try:
+            res = await hub.browser_filler.fill_application(
+                url=app_row["url"],
+                fields=merged_fields,
+                cover_letter=app_row.get("cover_letter") or "",
+                resume_path=profile.get("resume_path") or None,
+                company=app_row.get("company") or "",
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        hub.event("knowledge", "swarms", "application.autofill", {"app": aid, "company": app_row["company"], "mode": res.get("mode")})
+        return res
+
+    @app.get("/api/browser/status")
+    async def browser_status():
+        return await asyncio.to_thread(hub.browser_filler.status)
+
+    @app.post("/api/browser/install-fallback", dependencies=W)
+    async def browser_install_fallback():
+        try:
+            res = await asyncio.to_thread(install_chromium_fallback, cfg.data_dir)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, str(exc))
+        hub.swarms.publish()
+        return res
+
+    # -- Google Suite: Drive + Gmail read-only (D22.5, D54, D56) ----------------------------------------
     # Google sends the browser back to this machine. Loopback only: a remote device can't finish sign-in.
     google_redirect = f"http://127.0.0.1:{cfg.port}/api/google/callback"
 
@@ -2120,10 +2210,21 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
     def google_status():
         return hub.drive.status()
 
-    @app.post("/api/google/connect", dependencies=W)
-    def google_connect():
+    @app.post("/api/google/client", dependencies=W)
+    async def google_save_client(body: GoogleClientBody):
         try:
-            return {"url": hub.drive.start(google_redirect)}
+            st = await asyncio.to_thread(hub.drive.save_client_json, body.json_text)
+        except DriveError as exc:
+            raise HTTPException(400, str(exc))
+        hub.publish_sources()
+        hub.swarms.publish()
+        return st
+
+    @app.post("/api/google/connect", dependencies=W)
+    def google_connect(body: GoogleConnectBody | None = None):
+        include_gmail = True if body is None else bool(body.include_gmail)
+        try:
+            return {"url": hub.drive.start(google_redirect, include_gmail=include_gmail)}
         except DriveError as exc:
             raise HTTPException(400, str(exc))
 
@@ -2139,11 +2240,13 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             except DriveError as exc:
                 msg = str(exc)
         hub.publish_sources()
+        hub.swarms.publish()
         if msg is None:
-            hub.event("knowledge", "sources", "google.connected", {})
+            hub.event("knowledge", "sources", "google.connected", {"gmail": hub.drive.gmail_connected})
+        what = "Google Drive & Gmail (read-only)" if hub.drive.gmail_connected else "Google Drive (read-only)"
         body = (f"<p>{html.escape(msg)}</p>" if msg else
-                "<p>Google Drive is connected (read-only). Go back to Sage OS and press <b>Sync now</b> in Sources "
-                "to bring in your Google Docs, Sheets and Slides.</p>")
+                f"<p>{what} connected. Go back to Sage OS to choose Drive folders (notes, transcripts, agent skills) "
+                "and watch for application confirmation emails.</p>")
         return HTMLResponse(f"<!doctype html><meta charset=utf-8><title>Sage OS</title>"
                             f"<body style='font-family:system-ui;background:#010703;color:#c9ffdb;padding:2rem'>"
                             f"<h1 style='font-size:1.2rem'>Sage OS</h1>{body}<p>You can close this tab.</p></body>")
@@ -2152,11 +2255,12 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
     async def google_disconnect():
         await asyncio.to_thread(hub.drive.disconnect)
         hub.publish_sources()
+        hub.swarms.publish()
         return hub.drive.status()
 
     @app.get("/api/google/folders")
     async def google_list_folders(parent: str = Query(default="root", max_length=128), prefix: str = Query(default="My Drive", max_length=300)):
-        if not hub.drive.connected():
+        if not hub.drive.connected:
             raise HTTPException(400, "Connect Google Drive first.")
         try:
             folders = await asyncio.to_thread(hub.drive.list_folders, parent, prefix)
@@ -2167,13 +2271,26 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
 
     @app.post("/api/google/folders", dependencies=W)
     async def google_set_folders(body: GoogleFoldersBody):
-        if not hub.drive.connected():
+        if not hub.drive.connected:
             raise HTTPException(400, "Connect Google Drive first.")
         try:
             res = await asyncio.to_thread(hub.set_google_folders, body.folders)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         asyncio.create_task(hub.sync_soon("gdrive"))
+        return res
+
+    @app.get("/api/google/gmail")
+    async def google_gmail_status():
+        return {"status": hub.gmail.status(), "matches": await asyncio.to_thread(hub.gmail.all_matches)}
+
+    @app.post("/api/google/gmail/sync", dependencies=W)
+    async def google_gmail_sync():
+        try:
+            res = await asyncio.to_thread(hub.gmail.sync_now)
+        except DriveError as exc:
+            raise HTTPException(400, str(exc))
+        hub.swarms.publish()
         return res
 
     # -- briefing packs (K8) -------------------------------------------------------------------------

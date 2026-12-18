@@ -14,3 +14,4 @@ desktop/node_modules/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 build/
+hub/sage_os_hub/google_oauth_builtin.json

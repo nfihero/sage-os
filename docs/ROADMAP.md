@@ -5,11 +5,11 @@ starts. No dates; the order is the plan. Source: the design doc
 ([Sage OS — Design](https://claude.ai/code/artifact/af65a0a6-433a-48c3-b841-33d7aedab899)), extended
 on 30 Sep 2026 with the Bookshelf track.
 
-## The plan (17 Dec 2026 — DECISIONS D51–D55)
+## The plan (18 Dec 2026 — DECISIONS D51–D56)
 
-**Direction (D51–D55):** Narrow Wave 1 around a sharp, independent, offline-ready hub for students and white-collar/finance
-knowledge workers: **local-AI-first private Bookshelf + IDE-style local chat + two-speed document summarizer + Personal Agents & Swarms**,
-combining any local models, connected read-only sources (Google Drive), and documents into one growing user-approved knowledge base.
+**Direction (D51–D56):** Narrow Wave 1 around a sharp, independent, offline-ready hub for students and white-collar/finance
+knowledge workers: **local-AI-first private Bookshelf + IDE-style local chat + two-speed document summarizer + Personal Agents & Swarms + read-only Google Suite (Drive notes/skills + Gmail confirmations)**,
+combining any local models, connected read-only sources, and documents into one growing user-approved knowledge base.
 
 **Done so far:** Windows & Apple Silicon Mac app with signed auto-updates (W1, F1); Bookshelf with semantic search,
 review, undo, Deep Digests, and briefing packs (K1–K14); one chat space (W3); connect guides, keychain secrets, and
@@ -19,7 +19,8 @@ local-first tester surface, two-card local first-run, and live GitHub Pages down
 clean chat hub (`CLEAN UP`, no external Hermes session pollution), and K9 Save Chat to Bookshelf (0.36.0, D52)**;
 **duplicate-model fix, 1-click Start & Chat, live Planet Card actions, and docked IDE Terminal (0.37.0, D53)**;
 **3-step Setup & Guide Wizard (Local + Cloud AI), local-first Quick Brief model picker, clickable clean smoke checks, and read-only Google Drive folder picker + Inbox Quick Brief ingestion (0.38.0, D54)**;
-**Personal Agents & Task Swarms Studio with flagship 2027 Internship Scout & Applier, filled-out Inbox application cards, and Application Tracker (0.39.0, D55)**.
+**Personal Agents & Task Swarms Studio with flagship 2027 Internship Scout & Applier, filled-out Inbox application cards, and Application Tracker (0.39.0, D55)**;
+**Default-Browser Visible Auto-Fill (with Chromium fallback), Built-In Google Suite OAuth (`Drive` + `Gmail` read-only), Read-Only Gmail Confirmation Watcher, Workday Fortune 500 boards, Saved Candidate Profile, and Drive Agent Skills (0.40.0, D56)**.
 
 **Next, in order (Wave 1 tester launch):**
 
@@ -30,12 +31,13 @@ clean chat hub (`CLEAN UP`, no external Hermes session pollution), and K9 Save C
 | 3 | ~~**Duplicate-Model Fix, 1-Click Local Chat & IDE Workspace**~~ **built (0.37.0, D53)** | Deduplicated local GGUFs; 1-click **START & CHAT** from Planet Card, AI picker, and MODELS; live WebGL Planet Card pulses/satellites & action ticker; docked collapsible **TERMINAL** beneath chat + toggled **ENGINE LOGS** | medium |
 | 4 | ~~**Setup Wizard, Local-First Brief Picker, Clean Smoke & Drive Inbox Ingestion**~~ **built (0.38.0, D54)** | 3-step first-open Setup & Guide Wizard (Local + Cloud accounts, Drive + local docs, 7-step spotlight tour); explicit Quick Brief model picker that never silently hits cloud APIs; clean clickable health checks; read-only Google Drive folder picker + automatic local Quick Brief proposals in the Inbox | medium |
 | 5 | ~~**Personal Agents & Task Swarms Studio**~~ **built (0.39.0, D55)** | Create, customize, and run personal agents and structured multi-agent swarms (flagship: **2027 Internship Scout & Applier**), live per-agent IDE step lanes, filled-out application cards in the **Inbox**, and Bookshelf Application Tracker | medium |
-| 6 | **Human-in-the-Loop Browser Auto-Fill + Read-Only Gmail Confirmation Watcher (0.40.0)** | On Inbox approval, open a visible local browser to auto-fill application fields & attach resume (pausing cleanly for login/CAPTCHA/final submit); connect read-only Gmail (`gmail.readonly`) to match and flag confirmation/interview emails in the Inbox & Tracker | medium |
-| 7 | **S2 — Offline Local OCR (0.41.0)** | Scanned PDFs (CamScanner handouts, older filings) and images read offline via OS-native OCR (macOS Vision / Windows WinRT OCR + `pypdfium2`), wired into Sources, Quick Brief, and `--self-check` in CI. **Gate:** Wave 1 clean-machine walkthrough on M1 Mac & Windows PC → invite Wave 1 testers | medium |
-| 8 | **Wave 1 tester feedback loop** | Collect real reports via **FEEDBACK / REPORT** (email or 1-click Copy) and let tester pull decide the next expansion | ongoing |
+| 6 | ~~**Default-Browser Auto-Fill + Built-In Google Suite OAuth & Gmail Watcher**~~ **built (0.40.0, D56)** | On Inbox approval, launch the user's default browser visibly (Chromium fallback) to fill matching fields & attach local resume (stopping cleanly for login/CAPTCHA/Submit); built-in Google Suite OAuth (`drive.readonly` + `gmail.readonly`), targeted Gmail confirmation/interview watcher, Workday Fortune 500 boards, saved Candidate Profile, and Drive Agent Skills | medium |
+| 7 | **S2 — Offline Local OCR + CI Self-Check Hardening (0.41.0)** | Scanned PDFs (CamScanner handouts, transcripts, older SEC filings) and images read offline via OS-native OCR (macOS Vision / Windows WinRT OCR + `pypdfium2`), wired into Sources, Quick Brief, Swarms, and `--self-check` in CI | medium |
+| 8 | **AI-Guided General Agentic Workflows + Ask Bookshelf (`K11`) + Note Editor (0.42.0)** | Model-guided interactive setup interview to create any personal agentic workflow (not just internships) using Drive skills, Bookshelf/Sources tools, read-only Gmail, and schedules; strict cited **Ask Bookshelf** (`K11`) and in-app journaled note editor. **Gate:** Wave 1 clean-machine walkthrough on M1 Mac & Windows PC → invite Wave 1 testers | medium |
+| 9 | **LAN Device Sync (`P2/P3`) + Wave 1 tester feedback loop** | Direct encrypted Mac↔PC sync over local Wi-Fi + collect real reports via **FEEDBACK / REPORT** | ongoing |
 
-**Explicitly deferred until after Wave 1 feedback:** `P2`–`P4` device sync, `Y6` phone app, `U3` / `J1` / `M1` / `M2`
-scheduled helpers & meeting note-taker, `A3` task board, `O1` organization bookshelves, and paid code signing (`U1`).
+**Explicitly deferred until after Wave 1 feedback:** `P4` away-from-home relay, `Y6` phone app, `M1`/`M2`
+meeting note-taker, `A3` task board, `O1` organization bookshelves, and paid code signing (`U1`).
 
 ### The plan before 30 Nov (18 Oct 2026 — D41, D43, D46)
 

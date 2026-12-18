@@ -63,7 +63,7 @@ export default function Sources({ panel, doc, onBrief }: {
   );
 }
 
-/** Google Drive read-only connector + folder picker (D22.5, D54): OAuth in browser, no Drive for desktop needed. */
+/** Google Suite read-only connector + folder picker (D22.5, D54, D56): Drive + Gmail read-only, built-in or uploaded OAuth client. */
 export function GoogleCard({ g, onSynced }: { g: GoogleStatus; onSynced?: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -72,13 +72,18 @@ export function GoogleCard({ g, onSynced }: { g: GoogleStatus; onSynced?: () => 
   const [folders, setFolders] = useState<{ id: string; name: string; path: string }[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(() => new Set());
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [includeGmail, setIncludeGmail] = useState(true);
+  const [showJsonSetup, setShowJsonSetup] = useState(false);
+  const [jsonText, setJsonText] = useState("");
+  const [savingClient, setSavingClient] = useState(false);
+  const [syncingGmail, setSyncingGmail] = useState(false);
 
-  const connect = async () => {
-    setErr(null);
+  const connect = async (withGmail = includeGmail) => {
+    setErr(null); setSavedNote(null);
     const tab = window.open("about:blank", "_blank");     // opened in the click, so it isn't blocked
     if (tab) tab.opener = null;                            // the sign-in page can't reach back into Sage OS
     try {
-      const { url } = await post<{ url: string }>("/api/google/connect");
+      const { url } = await post<{ url: string }>("/api/google/connect", { include_gmail: withGmail });
       if (!url.startsWith("https://accounts.google.com/")) throw new Error("unexpected sign-in address");
       if (tab) tab.location.href = url; else window.location.href = url;
     } catch (e) { tab?.close(); setErr(String((e as Error).message ?? e)); }
@@ -86,6 +91,22 @@ export function GoogleCard({ g, onSynced }: { g: GoogleStatus; onSynced?: () => 
   const disconnect = async () => {
     setErr(null); setPicking(false); setSavedNote(null);
     try { await post("/api/google/disconnect"); } catch (e) { setErr(String((e as Error).message ?? e)); }
+  };
+  const saveClientJson = async (raw: string) => {
+    setSavingClient(true); setErr(null); setSavedNote(null);
+    try {
+      await post("/api/google/client", { json_text: raw });
+      setJsonText(""); setShowJsonSetup(false);
+      setSavedNote("Google OAuth client saved locally. Press SIGN IN WITH GOOGLE to connect.");
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setSavingClient(false);
+  };
+  const uploadClientFile = async (file: File | null) => {
+    if (!file) return;
+    const text = await file.text();
+    await saveClientJson(text);
   };
   const openPicker = async () => {
     setErr(null); setSavedNote(null); setPicking(true); setLoadingFolders(true);
@@ -111,34 +132,98 @@ export function GoogleCard({ g, onSynced }: { g: GoogleStatus; onSynced?: () => 
     try {
       await post("/api/google/folders", { folders: list });
       setPicking(false);
-      setSavedNote(`Syncing ${list.length} folder${list.length === 1 ? "" : "s"} read-only. New files will appear as Quick Briefs in your Inbox.`);
+      setSavedNote(`Syncing ${list.length} folder${list.length === 1 ? "" : "s"} read-only (notes, docs & agent skills). New files appear as Quick Briefs in your Inbox.`);
       onSynced?.();
     } catch (e) {
       setErr(String((e as Error).message ?? e));
     }
     setSavingFolders(false);
   };
+  const syncGmail = async () => {
+    setSyncingGmail(true); setErr(null); setSavedNote(null);
+    try {
+      const r = await post<{ checked: number; new_matches: any[] }>("/api/google/gmail/sync");
+      setSavedNote(r.new_matches.length > 0
+        ? `Found ${r.new_matches.length} new application email${r.new_matches.length === 1 ? "" : "s"} — flagged in your Inbox & Tracker.`
+        : r.checked === 0
+          ? "No active applications to match in Gmail yet."
+          : `Checked Gmail across ${r.checked} compan${r.checked === 1 ? "y" : "ies"} — no new confirmations yet.`);
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setSyncingGmail(false);
+  };
 
   return (
     <div className="mb-3 border border-cyan/25 bg-cyan/[.02] p-2.5 text-[11.5px]" data-testid="google-drive-card">
       <div className="flex items-center gap-2">
-        <span className="display text-[12px] text-cyan">Google Drive (read-only)</span>
+        <span className="display text-[12px] text-cyan">Google Suite (read-only)</span>
         <span className={`light ${g.connected ? "up" : "idle"}`} />
-        <span className="min-w-0 flex-1 truncate text-mute">{g.connected ? `connected${g.account ? ` · ${g.account}` : ""}` : "not connected"}</span>
+        <span className="min-w-0 flex-1 truncate text-mute">
+          {g.connected
+            ? `${g.gmail_connected ? "Drive + Gmail" : "Drive only"}${g.account ? ` · ${g.account}` : ""}`
+            : g.configured
+              ? (g.client_source === "builtin" ? "built-in OAuth ready" : "ready to sign in")
+              : "OAuth setup needed"}
+        </span>
       </div>
       <p className="copy mt-1 text-ink/75">
-        {g.connected ? "Choose Drive folders to sync read-only (no Drive for desktop needed). New files get a local Quick Brief card in your Inbox."
-          : g.configured ? "Sign in with Google to read chosen Drive folders (Docs, Sheets, Slides, PDFs). Sage OS never writes to your Drive."
-          : <>To connect Google Drive, place a Google Desktop OAuth client JSON at <code className="break-all">{g.client_file}</code>, then sign in.</>}
+        {g.connected
+          ? "Sync Drive folders (notes, transcripts, agent skills) read-only and watch Gmail for internship confirmations & interviews. Sage OS never writes to Drive or sends mail."
+          : g.configured
+            ? "Sign in with Google to read chosen Drive folders (Docs, Sheets, Slides, PDFs, Skills) and optionally flag job application confirmations in Gmail — strictly read-only."
+            : "Connect Google Suite (Drive + Gmail read-only) by uploading a Google Desktop OAuth JSON below (one-time setup if this build has no built-in client)."}
       </p>
+
+      {!g.connected && g.configured && (
+        <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-[11.5px] text-ink/85">
+          <input type="checkbox" checked={includeGmail} onChange={(e) => setIncludeGmail(e.target.checked)} className="accent-cyan" />
+          <span className="copy">Include Gmail read-only (flag application confirmations &amp; interviews)</span>
+        </label>
+      )}
+
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {!g.connected && <button className="chip" disabled={!g.configured} onClick={connect}>SIGN IN WITH GOOGLE</button>}
+        {!g.connected && g.configured && <button className="chip" onClick={() => connect(includeGmail)}>SIGN IN WITH GOOGLE</button>}
+        {!g.connected && !g.configured && (
+          <button className="chip" onClick={() => setShowJsonSetup((v) => !v)}>
+            {showJsonSetup ? "HIDE OAUTH SETUP" : "ADD GOOGLE OAUTH JSON"}
+          </button>
+        )}
         {g.connected && <button className="chip" onClick={openPicker} disabled={loadingFolders}>{loadingFolders ? "LOADING…" : "CHOOSE DRIVE FOLDERS"}</button>}
+        {g.connected && g.gmail_connected && (
+          <button className="chip mute" onClick={syncGmail} disabled={syncingGmail}>{syncingGmail ? "CHECKING GMAIL…" : "CHECK GMAIL"}</button>
+        )}
+        {g.connected && !g.gmail_connected && (
+          <button className="chip mute" onClick={() => connect(true)}>ENABLE GMAIL WATCHER</button>
+        )}
         {g.connected && <button className="chip mute" onClick={disconnect} title="Revoke Sage OS's access and forget the token">DISCONNECT</button>}
       </div>
+
+      {!g.connected && showJsonSetup && (
+        <div className="mt-2 flex flex-col gap-2 border-t border-cyan/20 pt-2">
+          <div className="copy text-[11.5px] text-ink/75">
+            In Google Cloud Console → APIs &amp; Services → Credentials → Create OAuth Client ID (<b>Desktop app</b>) with Drive API &amp; Gmail API enabled, then upload or paste the JSON:
+          </div>
+          <label className="chip mute w-fit cursor-pointer">
+            UPLOAD client_secret_*.json
+            <input type="file" accept=".json,application/json" className="hidden"
+              onChange={(e) => uploadClientFile(e.target.files?.[0] ?? null)} />
+          </label>
+          <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} rows={3}
+            placeholder='{"installed":{"client_id":"...apps.googleusercontent.com","client_secret":"..."}}'
+            className="font-mono border border-cyan/25 bg-void/90 p-1.5 text-[11px] text-ink outline-none focus:border-cyan" />
+          <div className="flex gap-1.5">
+            <button className="chip" disabled={savingClient || jsonText.trim().length < 20} onClick={() => saveClientJson(jsonText)}>
+              {savingClient ? "SAVING…" : "SAVE OAUTH CLIENT"}
+            </button>
+            <button className="chip mute" onClick={() => setShowJsonSetup(false)}>CANCEL</button>
+          </div>
+        </div>
+      )}
+
       {picking && (
         <div className="mt-2 border-t border-cyan/20 pt-2">
-          <div className="mb-1.5 text-[11px] text-mute">Select folders from My Drive:</div>
+          <div className="mb-1.5 text-[11px] text-mute">Select folders from My Drive (notes, coursework, resume, Skills/):</div>
           {loadingFolders ? <div className="text-mute">loading folders<span className="dots" /></div> : folders.length === 0 ? (
             <div className="text-mute">No folders found at the top level of My Drive.</div>
           ) : (

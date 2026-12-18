@@ -35,7 +35,7 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
   const runs = data?.runs ?? [];
   const applications = data?.applications ?? [];
 
-  const [view, setView] = useState<"swarm" | "run" | "tracker" | "create">("swarm");
+  const [view, setView] = useState<"swarm" | "run" | "tracker" | "profile" | "create">("swarm");
   const [selectedSwarmId, setSelectedSwarmId] = useState<string>("tpl_internship_2027");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [ais, setAis] = useState<AI[]>([]);
@@ -44,11 +44,23 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
   // Run input state
   const [goal, setGoal] = useState("Find 2027 summer finance & analyst internships I qualify for at Fortune 500 & top tech companies.");
   const [keywords, setKeywords] = useState("2027, summer, intern, finance, analyst, corporate, investment");
-  const [boardsText, setBoardsText] = useState("greenhouse:stripe, greenhouse:coinbase, greenhouse:robinhood, greenhouse:airbnb, greenhouse:databricks, lever:palantir, ashby:ramp");
+  const [boardsText, setBoardsText] = useState(
+    "workday:blackrock:wd1:BlackRock_Professional, workday:mastercard:wd1:CorporateCareers, workday:capitalone:wd12:Capital_One, greenhouse:stripe, greenhouse:coinbase, greenhouse:robinhood, lever:palantir, ashby:ramp"
+  );
   const [manualJobs, setManualJobs] = useState("");
   const [maxApps, setMaxApps] = useState(3);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Profile & Browser Auto-fill state
+  const [profile, setProfile] = useState<Record<string, string>>({});
+  const [profileDirty, setProfileDirty] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [fillingId, setFillingId] = useState<string | null>(null);
+  const [installingBrowser, setInstallingBrowser] = useState(false);
+  const [syncingGmail, setSyncingGmail] = useState(false);
 
   // Create custom swarm state
   const [newName, setNewName] = useState("");
@@ -65,6 +77,11 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openThink, setOpenThink] = useState<Record<string, boolean>>({});
 
+  const skills = data?.skills ?? [];
+  const gmail = data?.gmail;
+  const gmailMatches = data?.gmail_matches ?? [];
+  const browser = data?.browser;
+
   const refresh = () => get<SwarmsPanel>("/api/swarms").then(setFetched).catch(() => {});
 
   useEffect(() => {
@@ -73,6 +90,10 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
+
+  useEffect(() => {
+    if (data?.profile && !profileDirty) setProfile(data.profile);
+  }, [data?.profile, profileDirty]);
 
   useEffect(() => {
     let alive = true;
@@ -111,17 +132,21 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
     return () => clearInterval(t);
   }, [activeRun?.id, activeRun?.status]);
 
+  const toggleSkill = (sid: string) => setSelectedSkills((prev) =>
+    prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]
+  );
+
   const startRun = async () => {
     if (!activeSwarm) return;
     if (!pickedAi) {
       setErr("Pick a local or cloud model above before launching this swarm.");
       return;
     }
-    setRunning(true); setErr(null);
+    setRunning(true); setErr(null); setNotice(null);
     try {
       const input = activeSwarm.template === "internship_scout"
-        ? { goal, keywords, boards: boardsText, manual_jobs: manualJobs, max_apps: maxApps }
-        : { goal };
+        ? { goal, keywords, boards: boardsText, manual_jobs: manualJobs, max_apps: maxApps, skill_ids: selectedSkills }
+        : { goal, skill_ids: selectedSkills };
       const r = await post<SwarmRun>(`/api/swarms/${encodeURIComponent(activeSwarm.id)}/run`, {
         provider: pickedAi.provider, model: pickedAi.model, input,
       });
@@ -171,6 +196,61 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
     catch (e) { setErr(String((e as Error).message ?? e)); }
   };
 
+  const autofillApp = async (app: JobApplication) => {
+    setFillingId(app.id); setErr(null); setNotice(null);
+    try {
+      const r = await post<{ message: string; browser: string; filled: string[]; resume_attached: boolean }>(
+        `/api/swarms/applications/${encodeURIComponent(app.id)}/autofill`,
+      );
+      setNotice(r.message);
+      await refresh();
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setFillingId(null);
+  };
+
+  const saveProfile = async () => {
+    setSavingProfile(true); setErr(null); setNotice(null);
+    try {
+      const saved = await post<Record<string, string>>("/api/swarms/profile", { profile });
+      setProfile(saved); setProfileDirty(false);
+      setNotice("Candidate profile saved locally. Future applications and browser auto-fill will use these verified details.");
+      await refresh();
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setSavingProfile(false);
+  };
+
+  const installFallbackBrowser = async () => {
+    setInstallingBrowser(true); setErr(null); setNotice(null);
+    try {
+      const r = await post<{ version?: string; already?: boolean }>("/api/browser/install-fallback");
+      setNotice(r.already ? "Standalone Chromium fallback is already installed." : `Standalone Chromium ${r.version ?? ""} installed as auto-fill fallback.`);
+      await refresh();
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setInstallingBrowser(false);
+  };
+
+  const syncGmailNow = async () => {
+    setSyncingGmail(true); setErr(null); setNotice(null);
+    try {
+      const r = await post<{ checked: number; new_matches: any[] }>("/api/google/gmail/sync");
+      setNotice(r.new_matches.length > 0
+        ? `Found ${r.new_matches.length} new confirmation/interview email${r.new_matches.length === 1 ? "" : "s"} in Gmail — flagged in your Inbox & Tracker.`
+        : r.checked === 0
+          ? "No active applications to match in Gmail yet."
+          : `Checked Gmail across ${r.checked} compan${r.checked === 1 ? "y" : "ies"} — no new confirmation emails yet.`);
+      await refresh();
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setSyncingGmail(false);
+  };
+
   const copyFields = async (app: JobApplication) => {
     const lines = [
       `${app.company} — ${app.role}`,
@@ -203,20 +283,24 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
 
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Left rail */}
-          <aside className="flex flex-none flex-col border-b border-cyan/20 md:w-[290px] md:border-b-0 md:border-r">
-            <div className="flex gap-1.5 border-b border-cyan/15 p-2.5">
+          <aside className="flex flex-none flex-col border-b border-cyan/20 md:w-[295px] md:border-b-0 md:border-r">
+            <div className="flex flex-wrap gap-1.5 border-b border-cyan/15 p-2.5">
               <button className="chip h-8 flex-1 justify-center font-semibold" style={SOLID}
-                onClick={() => { setView("create"); setErr(null); }}>+ NEW SWARM</button>
+                onClick={() => { setView("create"); setErr(null); setNotice(null); }}>+ NEW SWARM</button>
               <button className={`chip h-8 px-2.5 ${view === "tracker" ? "" : "mute"}`}
-                onClick={() => { setView("tracker"); setErr(null); }}>
+                onClick={() => { setView("tracker"); setErr(null); setNotice(null); }}>
                 TRACKER <Num className="ml-1 text-[13px]">{applications.length}</Num>
+              </button>
+              <button className={`chip h-7 w-full justify-center ${view === "profile" ? "" : "mute"}`}
+                onClick={() => { setView("profile"); setErr(null); setNotice(null); }}>
+                CANDIDATE PROFILE &amp; BROWSER
               </button>
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto px-2 py-2 max-md:max-h-44">
               <div className="display mx-1 mb-1 text-[10.5px] tracking-[.18em] text-mute">YOUR SWARMS</div>
               {swarms.map((sw) => (
-                <button key={sw.id} onClick={() => { setSelectedSwarmId(sw.id); setView("swarm"); setErr(null); }}
+                <button key={sw.id} onClick={() => { setSelectedSwarmId(sw.id); setView("swarm"); setErr(null); setNotice(null); }}
                   className={`mb-1 block w-full border-l-2 px-2 py-1.5 text-left ${view === "swarm" && activeSwarm?.id === sw.id ? "border-cyan bg-cyan/10" : "border-transparent hover:bg-cyan/5"}`}>
                   <div className="copy truncate text-[13px] text-ink">{sw.name}</div>
                   <div className="text-[10.5px] text-mute">{sw.agents.length} agent{sw.agents.length === 1 ? "" : "s"}{sw.builtin ? " · starter" : " · custom"}</div>
@@ -227,7 +311,7 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                 <>
                   <div className="display mx-1 mb-1 mt-3 text-[10.5px] tracking-[.18em] text-mute">RECENT RUNS</div>
                   {runs.slice(0, 10).map((r) => (
-                    <button key={r.id} onClick={() => { setSelectedRunId(r.id); setView("run"); setErr(null); }}
+                    <button key={r.id} onClick={() => { setSelectedRunId(r.id); setView("run"); setErr(null); setNotice(null); }}
                       className={`mb-1 grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-l-2 px-2 py-1.5 text-left ${view === "run" && selectedRunId === r.id ? "border-cyan bg-cyan/10" : "border-transparent hover:bg-cyan/5"}`}>
                       <span className={`h-2 w-2 rounded-full ${r.status === "running" ? "bg-amber pulse-amber" : r.status === "done" ? "bg-cyan" : "bg-red/80"}`} />
                       <span className="copy truncate text-[12px] text-ink">{r.swarm_name}</span>
@@ -242,6 +326,7 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
           {/* Main right workspace */}
           <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto px-5 py-4">
             {err && <div className="copy mb-3 border border-amber/50 bg-amber/5 px-3 py-2 text-[12.5px] text-amber">{err}</div>}
+            {notice && <div className="copy mb-3 border border-cyan/45 bg-cyan/5 px-3 py-2 text-[12.5px] text-cyan">{notice}</div>}
 
             {view === "swarm" && activeSwarm && (
               <div className="flex max-w-[820px] flex-col gap-4">
@@ -293,12 +378,14 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                       </div>
 
                       <label className="flex flex-col gap-1">
-                        <span className="display text-[11px] tracking-[.14em] text-mute">PUBLIC ATS BOARDS (GREENHOUSE / LEVER / ASHBY)</span>
+                        <span className="display text-[11px] tracking-[.14em] text-mute">PUBLIC ATS BOARDS (WORKDAY / GREENHOUSE / LEVER / ASHBY)</span>
                         <input value={boardsText} onChange={(e) => setBoardsText(e.target.value)}
-                          placeholder="greenhouse:stripe, lever:palantir, ashby:ramp"
+                          placeholder="workday:blackrock:wd1:BlackRock_Professional, greenhouse:stripe, lever:palantir"
                           className="font-mono border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-cyan" />
                         <span className="copy text-[11px] text-mute">
-                          Reads public career-board JSON APIs (no scraping or CAPTCHA bypass). Make sure your resume &amp; transcript are added in Bookshelf → Sources first.
+                          Reads public career-board JSON APIs (Workday, Greenhouse, Lever, Ashby). Fill out your{" "}
+                          <button type="button" className="text-cyan underline" onClick={() => setView("profile")}>Candidate Profile &amp; Resume path</button>{" "}
+                          so browser auto-fill populates real details instead of placeholders.
                         </span>
                       </label>
 
@@ -309,6 +396,25 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                           className="font-mono border border-cyan/25 bg-void/90 px-2.5 py-1.5 text-[11.5px] text-ink outline-none placeholder:text-mute focus:border-cyan" />
                       </label>
                     </>
+                  )}
+
+                  {/* Drive & Bookshelf Agent Skills */}
+                  {skills.length > 0 && (
+                    <div className="flex flex-col gap-1.5 border-t border-cyan/15 pt-2.5">
+                      <span className="display text-[11px] tracking-[.14em] text-cyan/85">ATTACH DRIVE &amp; BOOKSHELF AGENT SKILLS ({selectedSkills.length} SELECTED)</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {skills.map((sk) => {
+                          const on = selectedSkills.includes(sk.id);
+                          return (
+                            <button key={sk.id} type="button" onClick={() => toggleSkill(sk.id)}
+                              title={sk.origin}
+                              className={`chip h-7 ${on ? "" : "mute"}`}>
+                              {on ? "✓ " : "+ "}{sk.title}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
 
                   {/* Explicit local-first model picker */}
@@ -411,11 +517,31 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
               <div className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="display m-0 text-[18px] normal-case tracking-[.05em] text-ink">Application Tracker</h2>
+                  {gmail?.enabled && (
+                    <button className="chip h-7" disabled={syncingGmail} onClick={syncGmailNow}>
+                      {syncingGmail ? "CHECKING GMAIL…" : "CHECK GMAIL CONFIRMATIONS"}
+                    </button>
+                  )}
                   <div className="ml-auto flex flex-wrap gap-1.5">
                     {[["all", "All"], ["pending_approval", "In Inbox"], ["approved", "Approved"], ["submitted", "Submitted"], ["confirmed", "Confirmed"]].map(([k, lbl]) => (
                       <button key={k} className={`chip h-7 ${appFilter === k ? "" : "mute"}`} onClick={() => setAppFilter(k)}>{lbl}</button>
                     ))}
                   </div>
+                </div>
+
+                {/* Browser + Gmail readiness strip */}
+                <div className="flex flex-wrap items-center gap-3 border border-cyan/20 bg-cyan/[.02] px-3 py-2 text-[11.5px]">
+                  <span className="copy text-ink/85">
+                    Auto-fill browser: <b className="text-cyan">{browser?.preferred?.label ?? "Not detected (open-only)"}</b>
+                  </span>
+                  {!browser?.cdp_ready && (
+                    <button className="chip h-6" disabled={installingBrowser} onClick={installFallbackBrowser}>
+                      {installingBrowser ? "DOWNLOADING CHROMIUM…" : "INSTALL CHROMIUM FALLBACK"}
+                    </button>
+                  )}
+                  <span className="copy text-ink/85 md:ml-auto">
+                    Gmail watcher: <b className={gmail?.enabled ? "text-cyan" : "text-mute"}>{gmail?.enabled ? `Active (${gmail.matches} matched)` : "Connect Google Suite in Sources"}</b>
+                  </span>
                 </div>
 
                 {filteredApps.length === 0 ? (
@@ -426,6 +552,8 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                   <div className="flex flex-col gap-2.5">
                     {filteredApps.map((app) => {
                       const isOpen = openAppId === app.id;
+                      const emails = gmailMatches.filter((m) => m.app_id === app.id);
+                      const canAutofill = (app.status === "approved" || app.status === "submitted") && /^https?:\/\//.test(app.url);
                       return (
                         <div key={app.id} className="border border-cyan/25 bg-void/50 p-3">
                           <div className="flex flex-wrap items-baseline gap-2">
@@ -437,7 +565,26 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                             {app.location ? `${app.location} · ` : ""}{app.fit_reason}
                           </div>
 
+                          {emails.length > 0 && (
+                            <div className="mt-2 flex flex-col gap-1 border border-cyan/30 bg-cyan/[.05] px-2.5 py-1.5 text-[11.5px]">
+                              {emails.slice(0, 2).map((em) => (
+                                <div key={em.message_id} className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono text-cyan">✉ {em.kind.toUpperCase()}</span>
+                                  <span className="copy min-w-0 flex-1 truncate text-ink/90">{em.subject}</span>
+                                  <a href={em.url} target="_blank" rel="noreferrer noopener" className="font-mono text-[11px] text-cyan hover:underline">OPEN IN GMAIL ↗</a>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {canAutofill && (
+                              <button className="chip h-7 font-semibold" style={SOLID} disabled={fillingId === app.id}
+                                onClick={() => autofillApp(app)}
+                                title="Opens your default browser visibly, fills matching fields & attaches resume, then pauses for your review & Submit">
+                                {fillingId === app.id ? "OPENING BROWSER…" : "AUTO-FILL IN BROWSER"}
+                              </button>
+                            )}
                             <button className="chip mute h-7" onClick={() => setOpenAppId(isOpen ? null : app.id)}>
                               {isOpen ? "HIDE FILLED PACKET" : "INSPECT FILLED PACKET"}
                             </button>
@@ -445,8 +592,8 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                               {copiedId === app.id ? "✓ COPIED" : "COPY FIELDS"}
                             </button>
                             {/^https?:\/\//.test(app.url) && (
-                              <a href={app.url} target="_blank" rel="noreferrer noopener" className="chip h-7">
-                                OPEN APPLY PAGE ↗
+                              <a href={app.url} target="_blank" rel="noreferrer noopener" className="chip mute h-7">
+                                OPEN LINK ↗
                               </a>
                             )}
                             {app.note_uid && onOpenNote && (
@@ -479,6 +626,67 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                     })}
                   </div>
                 )}
+              </div>
+            )}
+
+            {view === "profile" && (
+              <div className="flex max-w-[780px] flex-col gap-4">
+                <div>
+                  <h2 className="display m-0 text-[18px] normal-case tracking-[.05em] text-ink">Candidate Profile &amp; Browser Auto-Fill</h2>
+                  <p className="copy mt-1 text-[12.5px] text-mute">
+                    Stored only on this computer. Used by your Internship Scout swarm and visible default-browser auto-fill (including automatic resume PDF attachment).
+                  </p>
+                </div>
+
+                <div className="grid gap-3 border border-cyan/20 bg-void/40 p-3.5 sm:grid-cols-2">
+                  {[
+                    ["full_name", "Full Name", "Alex Rivera"],
+                    ["email", "Email", "you@university.edu"],
+                    ["phone", "Phone", "(555) 123-4567"],
+                    ["university", "University", "University name"],
+                    ["major", "Major / Degree", "B.S. Finance"],
+                    ["gpa", "GPA", "3.85"],
+                    ["graduation_year", "Expected Graduation", "May 2028"],
+                    ["location", "City / State", "New York, NY"],
+                    ["linkedin", "LinkedIn URL", "https://linkedin.com/in/..."],
+                    ["portfolio", "Portfolio / GitHub", "https://..."],
+                    ["work_authorization", "Work Authorization", "Authorized to work in the US"],
+                    ["resume_path", "Local Resume PDF Path (auto-attached)", "/Users/you/Documents/Resume.pdf"],
+                  ].map(([key, label, placeholder]) => (
+                    <label key={key} className="flex flex-col gap-1">
+                      <span className="display text-[10.5px] tracking-[.14em] text-mute">{label}</span>
+                      <input
+                        value={profile[key] ?? ""}
+                        onChange={(e) => { setProfile({ ...profile, [key]: e.target.value }); setProfileDirty(true); }}
+                        placeholder={placeholder}
+                        className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-mute/60 focus:border-cyan"
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button className="chip h-9 px-5 font-semibold" style={SOLID} disabled={savingProfile} onClick={saveProfile}>
+                    {savingProfile ? "SAVING…" : "SAVE PROFILE LOCALLY"}
+                  </button>
+                  <span className="copy text-[12px] text-mute">Never leaves your machine until you review &amp; submit an application.</span>
+                </div>
+
+                {/* Browser Auto-Fill status card */}
+                <div className="flex flex-col gap-2 border border-cyan/20 bg-cyan/[.02] p-3.5">
+                  <div className="display text-[12px] tracking-[.12em] text-cyan">VISIBLE BROWSER AUTO-FILL ENGINE</div>
+                  <p className="copy m-0 text-[12.5px] text-ink/80">
+                    Sage OS uses your <b>default browser</b> first ({browser?.preferred?.label ?? "no Chromium-based browser detected yet"}), with standalone Chromium as an optional fallback. It always runs visibly and stops before Submit so you handle any sign-in or verification yourself.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="chip">{browser?.cdp_ready ? `READY · ${browser.preferred?.label}` : "FALLBACK RECOMMENDED"}</span>
+                    {!browser?.fallback_installed && (
+                      <button className="chip mute h-7" disabled={installingBrowser} onClick={installFallbackBrowser}>
+                        {installingBrowser ? "DOWNLOADING CHROMIUM…" : "INSTALL CHROMIUM FALLBACK"}
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
 

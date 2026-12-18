@@ -68,7 +68,9 @@ def connect(d):
 
 
 def test_consent_stores_a_refresh_token_and_rejects_unknown_state(drive, tmp_path):
-    assert drive.status() == {"configured": True, "connected": False, "client_file": str(tmp_path / "client.json"), "account": None}
+    st0 = drive.status()
+    assert st0["configured"] is True and st0["connected"] is False and st0["gmail_connected"] is False
+    assert st0["client_file"] == str(tmp_path / "client.json") and st0["account"] is None and st0["client_source"] == "local"
     q = connect(drive)
     sent = [c for c in drive.calls if c[0] == "POST"][0][2]
     assert sent["code_verifier"] and sent["code"] == "CODE"

@@ -13,6 +13,9 @@ datas = [(str(ROOT / "config.toml"), "."), (str(ROOT / "ui" / "dist"), "ui/dist"
 # the model catalog straight from the source tree: an installed package only has it if its package data was declared
 datas += [(str(ROOT / "hub" / "sage_os_hub" / "engine" / "catalog.json"), "sage_os_hub/engine")]
 datas += [(str(ROOT / "hub" / "sage_os_hub" / "pricing.json"), "sage_os_hub")]
+_builtin_google = ROOT / "hub" / "sage_os_hub" / "google_oauth_builtin.json"
+if _builtin_google.is_file():
+    datas += [(str(_builtin_google), "sage_os_hub")]
 datas += copy_metadata("keyring")      # keyring finds its OS backends (Windows, macOS) through its entry points
 hidden = (collect_submodules("sage_os_hub") + collect_submodules("uvicorn") + collect_submodules("mcp", filter=lambda n: not n.startswith("mcp.cli"))
           + collect_submodules("claude_agent_sdk") + collect_submodules("keyring")    # keyring picks its OS backend at run time

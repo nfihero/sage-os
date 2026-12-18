@@ -47,7 +47,13 @@ jobs:
 
       - name: Hub, bundled with PyInstaller
         shell: bash
+        env:
+          SAGE_OS_GOOGLE_CLIENT_ID: ${{ secrets.SAGE_OS_GOOGLE_CLIENT_ID }}
+          SAGE_OS_GOOGLE_CLIENT_SECRET: ${{ secrets.SAGE_OS_GOOGLE_CLIENT_SECRET }}
         run: |
+          if [ -n "${SAGE_OS_GOOGLE_CLIENT_ID}" ] && [ -n "${SAGE_OS_GOOGLE_CLIENT_SECRET}" ]; then
+            python -c 'import json, os, pathlib; pathlib.Path("hub/sage_os_hub/google_oauth_builtin.json").write_text(json.dumps({"installed": {"client_id": os.environ["SAGE_OS_GOOGLE_CLIENT_ID"], "client_secret": os.environ["SAGE_OS_GOOGLE_CLIENT_SECRET"]}}), encoding="utf-8")'
+          fi
           python -m pip install ./hub pyinstaller
           python -m PyInstaller hub/packaging/sage-os-hub.spec --noconfirm --distpath build --workpath build/work
 

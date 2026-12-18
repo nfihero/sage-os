@@ -1340,6 +1340,23 @@ review.
   4. **Updated release sequence:** `0.39.0` (this pass) → `0.40.0` (Human-in-the-loop Visible Browser Auto-Fill + Read-only Gmail Confirmation Watcher) → `0.41.0` (Offline Local OCR `S2`) → Wave 1 tester invites.
 - **Revisit if:** users want scheduled/recurring swarm triggers or parallel specialist execution when running on cloud APIs.
 
+## D56 — Default-Browser Visible Auto-Fill, Built-In Google Suite OAuth (`Drive` + `Gmail` Read-Only) & Drive Agent Skills
+
+- **Date / by:** 2026-12-18, owner (use the user's default browser with Chromium fallback for `v0.40.0`; integrate Google Suite read-only including notes & agent skills from Drive and Gmail confirmations; build in Google OAuth cleanly; prioritize general AI-guided agentic workflows for `v0.42.0`)
+- **Status:** accepted; built in `0.40.0`.
+- **Why:**
+  1. In `0.39.0`, approved internship applications still required manual copy-paste into career forms and manual status updates when confirmation emails arrived.
+  2. Users keep notes, transcripts, and agent skill instructions (`SKILL.md` / `Skills/`) in Google Drive, and receive application confirmations/interviews in Gmail — requiring a manual `google-oauth-client.json` file drop in hidden app-data folders blocked setup.
+  3. Fortune 500 finance/corporate employers frequently host career portals on Workday (`*.myworkdayjobs.com`), not just Greenhouse/Lever/Ashby.
+- **Decision:**
+  1. **Visible Default-Browser Auto-Fill with Chromium Fallback (`hub/sage_os_hub/browser_fill.py`):** Zero extra PyInstaller bloat — detects the user's OS default Chromium-family browser first (Chrome, Edge, Brave, Arc, Vivaldi, Opera, Chromium) via LaunchServices / Windows Registry / `xdg-settings`, with on-demand standalone Chrome-for-Testing download into `data/browsers/` (`POST /api/browser/install-fallback`) as a fallback. Launches visibly (`headless=False`) on a loopback-only ephemeral CDP port with a persistent profile (`data/browser-profile/`), validates public `http(s)` URLs only, fills matching form fields using React/Workday-safe native setters + events, attaches the configured local resume PDF via `DOM.setFileInputFiles`, and **always stops at a visible human-review banner** (never clicks Submit and never bypasses logins, CAPTCHAs, or anti-bot checks). Refuses to run on unapproved (`pending_approval`) applications.
+  2. **Built-In Google Suite OAuth (`drive.readonly` + `gmail.readonly`, `knowledge/gdrive.py` + `release.yml`):** Resolves Desktop OAuth client credentials in order: local `data/google-oauth-client.json` → env vars `SAGE_OS_GOOGLE_CLIENT_ID`/`SECRET` → build-time bundled `google_oauth_builtin.json` (gitignored, injected in GitHub Actions releases from repo secrets when configured) → in-app **UPLOAD / PASTE OAUTH JSON** (`POST /api/google/client`). Fixed latent `hub.drive.connected` property bug on `/api/google/folders`.
+  3. **Targeted Read-Only Gmail Confirmation Watcher (`knowledge/gmail.py`):** Strictly read-only (`gmail.readonly`), queries only company names present in active `job_applications` rows over the last 60 days (never indexes unrelated inbox mail). Classifies confirmations, assessments, and interviews, stores deduplicated metadata in `LOCAL` table `gmail_matches`, auto-advances tracker status to `confirmed`, and flags a clean Inbox alert card with a direct Gmail thread link.
+  4. **Saved Candidate Profile, Workday Fortune 500 Boards & Drive Agent Skills (`swarms.py`, `Swarms.tsx`):** Persists reusable local applicant fields + resume path (`candidate_profile`, `LOCAL`), adds SSRF-safe public `*.myworkdayjobs.com` JSON board discovery (`workday:<tenant>:<wdN>:<site>`), and auto-discovers agent skill files (`SKILL.md`, `Skills/`, `Agents/`, `Prompts/`, or `skill`-tagged notes) across synced Drive/Sources and Bookshelf so any swarm run can attach them in one click.
+  5. **Updated 3-release roadmap:** `0.40.0` (this pass) → `0.41.0` (Offline Local OCR `S2`) → `0.42.0` (AI-Guided General Agentic Workflow Builder + real tool-calling swarms + recurring schedules + Strict Cited "Ask Bookshelf" `K11` + In-App Note Editor) → LAN Sync `P2/P3`.
+- **Revisit if:** users want interactive Safari/Firefox WebDriver support beyond Chromium CDP or want Google OAuth verified publicly beyond Google's 100-tester cap.
+
+
 
 
 

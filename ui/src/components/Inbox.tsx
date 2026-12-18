@@ -290,9 +290,17 @@ function Card({ it, now, onOpenTask, onReview, picked, onPick }: {
         <Ago ts={it.created} now={now} className="ml-auto" />
       </div>
       <div className="mt-1 text-[13px] text-ink">{it.title}</div>
-      {it.detail && (it.source === "gamemode" || it.source === "bookshelf" || it.source === "trust" || it.source === "swarm"
+      {it.detail && (it.source === "gamemode" || it.source === "bookshelf" || it.source === "trust" || it.source === "swarm" || it.source === "gmail"
         ? <p className="copy mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-ink/85">{it.detail}</p>     /* sentences */
         : <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap border border-cyan/15 bg-void/70 p-1.5 text-[12px] text-ink/85">{it.detail}</pre>)}
+      {it.source === "gmail" && it.context.kind === "gmail_confirmation" && /^https:\/\/mail\.google\.com\//.test(String(it.context.url ?? "")) && (
+        <div className="mt-1.5 flex items-center gap-2 border border-cyan/25 bg-cyan/[.03] px-2 py-1.5 text-[11.5px]">
+          <span className="font-mono text-cyan">{String(it.context.email_kind ?? "confirmed").toUpperCase()}</span>
+          <span className="truncate text-mute">{String(it.context.company ?? "")} · {String(it.context.role ?? "")}</span>
+          <a href={String(it.context.url)} target="_blank" rel="noreferrer noopener"
+            className="ml-auto font-mono text-[11px] text-cyan hover:underline">OPEN IN GMAIL ↗</a>
+        </div>
+      )}
       {it.source === "swarm" && it.context.kind === "application" && (
         <div className="mt-1.5 flex flex-col gap-1.5 border border-cyan/25 bg-cyan/[.03] p-2 text-[11.5px]">
           <div className="flex flex-wrap items-center gap-2">

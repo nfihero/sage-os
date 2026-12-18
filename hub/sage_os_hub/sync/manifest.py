@@ -32,6 +32,8 @@ TABLES: dict[str, dict[str, str]] = {
         "agent_swarms": LOCAL,          # Personal agents & task swarm definitions on this device (D55)
         "swarm_runs": LOCAL,            # Per-agent execution logs & outputs for swarm runs (D55)
         "job_applications": LOCAL,      # Internship/job application packets & tracker status (D55); approved notes sync via Library
+        "gmail_matches": LOCAL,         # Matched read-only Gmail confirmations/interviews for tracked applications (D56)
+        "candidate_profile": LOCAL,     # Reusable applicant profile fields & local resume path (D56)
     },
     "bookshelf.db": {                   # proposals, the user's decisions and the undo journal (D11, D24)
         "proposals": SYNCED,
@@ -76,6 +78,8 @@ FILES: dict[str, str] = {
     "gamemode.json": LOCAL,             # game mode settings: a game on this computer (G1)
     "engine": LOCAL,                    # llama-server builds and models (D22.3)
     "sources": LOCAL,                   # read-only copies of source folders (D15)
+    "browsers": LOCAL,                  # optional standalone Chromium fallback for visible auto-fill (D56)
+    "browser-profile": LOCAL,           # persistent visible browser profile for human-in-the-loop auto-fill (D56)
     "google-token.json": LOCAL,         # Drive sign-in before 0.29: moved into the OS keychain on first start (Y2)
     "google-oauth-client.json": LOCAL,  # the user's own OAuth client
     "client_secret_*.json": LOCAL,      # the same, under the name Google downloads it with

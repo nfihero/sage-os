@@ -67,6 +67,10 @@ data stays (see *Where your data lives* below) until you delete that folder your
 
 ## What it does
 
+- **Visible Default-Browser Auto-Fill & Google Suite (v0.40.0, D56):** auto-fill approved internship/job applications
+  visibly in your default browser (with standalone Chromium fallback) including resume PDF attachment — pausing cleanly
+  before Submit for login, verification, and review; connect read-only Google Suite (`Drive` notes/agent skills +
+  `Gmail` confirmation/interview watcher) with built-in or uploaded OAuth JSON.
 - **Personal Agents & Task Swarms Studio (v0.39.0, D55):** deploy built-in or custom multi-agent swarms (including
   the **2027 Internship Scout & Applier**, **Financial Filing Deep-Dive**, and **Exam Prep**) with live per-agent
   IDE step lanes, filled-out application review cards in your **Inbox**, and an Application Tracker filed into your Bookshelf.

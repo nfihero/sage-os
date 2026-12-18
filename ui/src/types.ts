@@ -79,7 +79,11 @@ export type SourceInfo = {
   last_sync: number | null; last_stats: { copied: number; unchanged: number; removed: number; private_content: number; errors: number; skipped: number } | null;
   skipped: { path: string; reason: string }[]; syncing: boolean; progress?: { done: number; total: number }; google?: boolean;
 };
-export type GoogleStatus = { configured: boolean; connected: boolean; client_file: string; account: string | null };
+export type GoogleStatus = {
+  configured: boolean; client_source?: "local" | "env" | "builtin" | null;
+  connected: boolean; gmail_connected?: boolean; scopes?: string[];
+  client_file: string; account: string | null;
+};
 export type SourcesPanel = { sources: SourceInfo[]; google?: GoogleStatus | null };
 export type SourceCollection = { dir: string; title: string; docs: number; markdown: number; folder: string; note: string | null; status: "new" | "pending" | "built" };
 export type BuildResult = { proposed: number; notes: number; already: number; left_out: { path: string; reason: string }[]; not_sent: { collection: string; reason: string }[] };
@@ -182,9 +186,27 @@ export type JobApplication = {
   status: "pending_approval" | "approved" | "submitted" | "confirmed" | "rejected";
   note_uid: string | null; batch_id: string | null; created: number; updated: number;
 };
+export type SwarmSkill = { id: string; title: string; origin: string; kind: "source" | "note" };
+export type GmailMatch = {
+  message_id: string; thread_id: string; app_id: string; company: string; subject: string;
+  sender: string; snippet: string; kind: "interview" | "confirmed" | "rejected" | string;
+  received_ts: number; url: string;
+};
+export type BrowserInfo = {
+  default_browser: string | null;
+  preferred: { id: string; label: string; path: string } | null;
+  installed: { id: string; label: string; path: string }[];
+  fallback_installed: boolean;
+  cdp_ready: boolean;
+};
 export type SwarmsPanel = {
   swarms: SwarmDef[]; runs: SwarmRun[]; applications: JobApplication[];
   default_boards: { ats: string; slug: string; company: string }[];
+  profile?: Record<string, string>;
+  skills?: SwarmSkill[];
+  gmail?: { enabled: boolean; last_sync?: number | null; last_error?: string | null; matches: number };
+  gmail_matches?: GmailMatch[];
+  browser?: BrowserInfo;
 };
 
 export type Panels = {

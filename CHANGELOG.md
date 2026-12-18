@@ -12,6 +12,20 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.40.0] — 2026-12-18
+
+Visible Default-Browser Application Auto-Fill (with Chromium fallback), Built-In Google Suite OAuth (`Drive` + `Gmail` read-only), Read-Only Gmail Confirmation Watcher, Workday Fortune 500 boards, Saved Candidate Profile, and Drive Agent Skills (D56).
+**Gate: 390 Linux pytest passed (5 new tests in `test_v40_autofill_google_suite.py`), UI build clean, visually verified at 1440×900, 1366×768 and 375×812.**
+
+### Added
+- **Human-in-the-Loop Visible Browser Auto-Fill (`browser_fill.py`, `POST /api/swarms/applications/{aid}/autofill`):** Uses your OS default browser first (Chrome, Edge, Brave, Arc, Vivaldi, Opera, Chromium) with an optional 1-click standalone Chromium fallback (`POST /api/browser/install-fallback`). Launches visibly on an approved application, fills matching form fields using React/Workday-safe setters, attaches your local resume PDF via CDP, and pauses with a review banner so you handle any login, CAPTCHA/verification, and final Submit yourself.
+- **Built-In Google Suite OAuth (`drive.readonly` + `gmail.readonly`, `gdrive.py`, `Sources.tsx`, `release.yml`):** Supports build-time bundled Desktop OAuth credentials (`SAGE_OS_GOOGLE_CLIENT_ID`/`SECRET` in Actions), env overrides, or 1-click in-app JSON upload/paste (`POST /api/google/client`).
+- **Read-Only Gmail Confirmation & Interview Watcher (`gmail.py`, `POST /api/google/gmail/sync`):** Queries only companies tracked in your Application Tracker (never ingests your full inbox), flags confirmation/assessment/interview emails as clean Inbox cards with direct Gmail links, and automatically advances tracker status to `Confirmed`.
+- **Saved Candidate Profile, Workday Fortune 500 Boards & Drive Agent Skills (`swarms.py`, `Swarms.tsx`):** Save reusable applicant fields + local resume path once locally (`GET/POST /api/swarms/profile`), scout Fortune 500 Workday career boards (`workday:<tenant>:<wdN>:<site>`) alongside Greenhouse/Lever/Ashby, and attach `SKILL.md` / `Skills/` agent skill files from Google Drive or Bookshelf to any swarm run.
+
+### Fixed
+- **Google Drive folder picker routes (`app.py`):** Fixed `hub.drive.connected` being invoked as a method (`connected()`) instead of a property on `GET/POST /api/google/folders`.
+
 ## [0.39.0] — 2026-12-17
 
 Personal Agents & Task Swarms Studio with flagship **2027 Internship Scout & Applier**, filled-out Inbox application cards, and Application Tracker (D55).

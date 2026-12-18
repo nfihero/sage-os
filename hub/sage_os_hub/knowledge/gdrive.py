@@ -27,9 +27,11 @@ from urllib.parse import urlencode
 import httpx
 
 SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://www.googleapis.com/drive/v3"
+BUILTIN_CLIENT = Path(__file__).resolve().parents[1] / "google_oauth_builtin.json"
 # stub extension -> (Google mime type, export mime type, extension of the exported copy)
 NATIVE = {
     ".gdoc": ("application/vnd.google-apps.document",
@@ -58,7 +60,7 @@ class GoogleDrive:
         the file at `token_path`."""
         self.client_path, self.token_path, self.store = Path(client_path), Path(token_path), store
         self.lock = threading.Lock()
-        self._pending: dict[str, tuple[str, str, float]] = {}    # state -> (verifier, redirect, created)
+        self._pending: dict[str, tuple[str, str, float, list[str]]] = {}    # state -> (verifier, redirect, created, scopes)
         self._folders: dict[tuple[str, str], str | None] = {}   # (parent id, name) -> folder id, per sync
 
     # -- state ---------------------------------------------------------------------------------------
@@ -70,13 +72,54 @@ class GoogleDrive:
         found = sorted(self.client_path.parent.glob("client_secret_*.json"))
         return found[0] if len(found) == 1 else self.client_path
 
-    def _client(self) -> dict | None:
+    def _client_with_source(self) -> tuple[dict | None, str | None]:
+        # 1. User's local OAuth client JSON in data/
         try:
             raw = json.loads(self._client_file().read_text(encoding="utf-8-sig"))
+            c = raw.get("installed") or raw.get("web") or {}
+            if c.get("client_id") and c.get("client_secret"):
+                return c, "local"
         except (OSError, ValueError):
-            return None
-        c = raw.get("installed") or raw.get("web") or {}
-        return c if c.get("client_id") and c.get("client_secret") else None
+            pass
+        # 2. Environment variables (dev / self-hosted)
+        cid = os.environ.get("SAGE_OS_GOOGLE_CLIENT_ID", "").strip()
+        csec = os.environ.get("SAGE_OS_GOOGLE_CLIENT_SECRET", "").strip()
+        if cid and csec:
+            return {"client_id": cid, "client_secret": csec}, "env"
+        # 3. Built-in Wave 1 release OAuth Desktop client (bundled at release time, never committed)
+        if BUILTIN_CLIENT.is_file():
+            try:
+                raw = json.loads(BUILTIN_CLIENT.read_text(encoding="utf-8-sig"))
+                c = raw.get("installed") or raw.get("web") or {}
+                if c.get("client_id") and c.get("client_secret"):
+                    return c, "builtin"
+            except (OSError, ValueError):
+                pass
+        return None, None
+
+    def _client(self) -> dict | None:
+        return self._client_with_source()[0]
+
+    def save_client_json(self, raw_text: str) -> dict:
+        """Validate and save a Google Desktop OAuth client JSON into data/google-oauth-client.json."""
+        try:
+            raw = json.loads((raw_text or "").strip().lstrip("\ufeff"))
+        except ValueError as exc:
+            raise DriveError("That isn't valid JSON. Download a Desktop App OAuth client JSON from Google Cloud Console.") from exc
+        c = raw.get("installed") or raw.get("web") or (raw if isinstance(raw, dict) else {})
+        cid = str(c.get("client_id") or "").strip()
+        csec = str(c.get("client_secret") or "").strip()
+        if not cid or not csec or ".apps.googleusercontent.com" not in cid:
+            raise DriveError("JSON must contain a valid Google OAuth client_id (*.apps.googleusercontent.com) and client_secret.")
+        self.client_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.client_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"installed": {"client_id": cid, "client_secret": csec}}, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, self.client_path)
+        return self.status()
 
     def _token(self) -> dict | None:
         if self.store is not None:
@@ -100,27 +143,42 @@ class GoogleDrive:
         os.replace(tmp, self.token_path)
 
     def status(self) -> dict:
+        c, src = self._client_with_source()
         tok = self._token()
-        return {"configured": self._client() is not None, "connected": bool(tok and tok.get("refresh_token")),
-                "client_file": str(self._client_file()), "account": (tok or {}).get("account")}
+        connected = bool(tok and tok.get("refresh_token"))
+        scopes = list(tok.get("scopes") or ([SCOPE] if connected else [])) if tok else []
+        return {
+            "configured": c is not None,
+            "client_source": src,
+            "connected": connected,
+            "gmail_connected": connected and (SCOPE_GMAIL in scopes),
+            "scopes": scopes,
+            "client_file": str(self._client_file()),
+            "account": (tok or {}).get("account"),
+        }
 
     @property
     def connected(self) -> bool:
         return self.status()["connected"]
 
+    @property
+    def gmail_connected(self) -> bool:
+        return self.status()["gmail_connected"]
+
     # -- consent (OAuth 2.0 for installed apps, with PKCE) ----------------------------------------------
-    def start(self, redirect: str) -> str:
+    def start(self, redirect: str, include_gmail: bool = False) -> str:
         c = self._client()
         if not c:
-            raise DriveError(f"No Google OAuth client found at {self.client_path}.")
+            raise DriveError(f"No Google OAuth client configured yet. Paste or upload your Google Desktop OAuth JSON in Sources (or place it at {self.client_path}).")
+        scopes = [SCOPE, SCOPE_GMAIL] if include_gmail else [SCOPE]
         state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         now = time.time()
         with self.lock:
             self._pending = {k: v for k, v in self._pending.items() if now - v[2] < 900}
-            self._pending[state] = (verifier, redirect, now)
+            self._pending[state] = (verifier, redirect, now, scopes)
         return AUTH_URL + "?" + urlencode({
-            "client_id": c["client_id"], "redirect_uri": redirect, "response_type": "code", "scope": SCOPE,
+            "client_id": c["client_id"], "redirect_uri": redirect, "response_type": "code", "scope": " ".join(scopes),
             "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
             "access_type": "offline", "prompt": "consent"})
 
@@ -129,7 +187,7 @@ class GoogleDrive:
             pending = self._pending.pop(state, None)
         if not pending or time.time() - pending[2] > 900:
             raise DriveError("This sign-in link expired or wasn't started from Sage OS. Start again from Sources.")
-        verifier, redirect, _ = pending
+        verifier, redirect, _, req_scopes = pending
         c = self._client()
         if not c:
             raise DriveError(f"The Google OAuth client at {self.client_path} is missing or unreadable.")
@@ -142,6 +200,8 @@ class GoogleDrive:
         if not tok.get("refresh_token"):
             raise DriveError("Google didn't grant lasting access. Remove Sage OS at myaccount.google.com/permissions and try again.")
         tok["expires_at"] = time.time() + int(tok.get("expires_in", 0)) - 60
+        granted = [s.strip() for s in str(tok.get("scope") or "").split() if s.strip()]
+        tok["scopes"] = granted or list(req_scopes)
         self._save_token(tok)
         try:                                       # which account, so the UI can say so (no other personal data)
             about = self._get("/about", {"fields": "user(emailAddress)"})
@@ -162,6 +222,10 @@ class GoogleDrive:
         self.token_path.unlink(missing_ok=True)
 
     # -- API -------------------------------------------------------------------------------------------
+    def access_token(self) -> str:
+        """Public wrapper for read-only Google Suite modules (Drive + Gmail) sharing the keychain OAuth token."""
+        return self._access()
+
     def _access(self) -> str:
         with self.lock:
             tok = self._token()
