@@ -23,6 +23,7 @@ Personal Agents & Task Swarms Studio with flagship **2027 Internship Scout & App
   - **2027 Internship Scout & Applier:** Reads your resume & transcript from Bookshelf/Sources (`Candidate Profile`), discovers open roles via SSRF-safe public Greenhouse/Lever/Ashby ATS APIs or pasted Fortune 500 postings (`Role Scout`), and drafts filled-out application fields + tailored cover letters directly into your **Inbox** (`Application Drafter`).
   - **Financial Filing Deep-Dive** and **Exam Prep & Study Swarm**, plus **+ NEW SWARM** to create custom personal agents/swarms.
 - **Filled-out Application Inbox Cards & Tracker:** Inspect filled fields and tailored cover letters right inside the **Inbox** before approving; approving files the packet to `Applications/` in your Bookshelf (journaled, exact undo) and tracks status (`In Inbox` → `Approved` → `Submitted` → `Confirmed`) with 1-click **COPY FIELDS** and **OPEN APPLY PAGE ↗**.
+- **Manual `Check for updates` in `⚙ SETTINGS`:** Check for new signed Sage OS releases on demand from the Settings menu (shows current version, live check state, up-to-date confirmation, or opens the installer dialog immediately).
 
 ### Fixed
 - **FastAPI postponed annotations on POST body models:** Hoisted `GoogleFoldersBody`, `SwarmCreateBody`, `SwarmRunBody`, and `AppStatusBody` to module level in `app.py` so JSON bodies parse cleanly (fixes `POST /api/google/folders` 422).

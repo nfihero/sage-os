@@ -5,7 +5,7 @@ import { THEMES, osReducedMotion, type Motion, type Theme } from "../theme";
 import { useNow } from "../util";
 import { SafetyChip } from "./Safety";
 import { UsageBars } from "./Usage";
-import { UpdateChip } from "./Update";
+import { CheckUpdatesRow, UpdateChip } from "./Update";
 
 // Hermes' services, named for what they do; the tooltip keeps the technical name and port.
 const SERVICES = [
@@ -164,6 +164,8 @@ function Settings({ theme, game, onModels, onConnect, onUsage, onSafety }: {
           <button role="menuitem" className={row} onClick={() => { setOpen(false); onSafety(); }}>
             <span className="copy flex-1">Safety log <span className="block text-[11px] text-mute">what was checked or blocked</span></span>
           </button>
+          <div className="my-1 border-t border-cyan/15" />
+          <CheckUpdatesRow className={row} onCloseMenu={() => setOpen(false)} />
         </div>
       )}
     </div>
