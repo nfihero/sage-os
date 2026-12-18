@@ -1306,5 +1306,23 @@ review.
   4. **Updated release sequence:** `0.37.0` (this pass) → `0.38.0` (Google Drive read-only OAuth connect + automatic Inbox Quick Brief cards for new/changed files) → `0.39.0` (Offline Local OCR `S2`) → clean-machine walkthrough → Wave 1 tester invites.
 - **Revisit if:** users want resizable drag-handles on the docked terminal or per-model context-length presets right inside the terminal header.
 
+## D54 — First-open Setup & Guide Wizard, local-first Quick Brief guard, clean smoke checks, and read-only Google Drive Inbox ingestion
+
+- **Date / by:** 2026-12-17, owner (testing v0.37.0 on MacBook: saw unclickable `⚠ 1 smoke` error from optional Claude CLI; Executive Brief silently fell back to OpenAI and hit a credits error instead of using a local model or prompting; wanted a first-open Setup & Guide prompting both local & cloud AI setup + connected accounts, and read-only Google Drive sign-in with automatic Inbox Quick Brief ingestion; next pass v0.39.0 is Personal Agents & Task Swarms)
+- **Status:** accepted; built in `0.38.0`.
+- **Why:**
+  1. `brief_start` fell back to the first connected provider when no local model was running, silently sending a document to a paid cloud API (OpenAI) without the user picking it.
+  2. Optional integrations (`claude CLI found`, `router server.json readable` when Hermes isn't connected) failed smoke checks and surfaced a non-clickable red `⚠ 1 smoke` badge on fresh Mac/Windows installs.
+  3. `Sources.tsx` hid `GoogleCard` unless a `google = true` source was already manually written in `config.toml`, and had no Drive folder picker or automatic Inbox Quick Brief ingestion.
+  4. `Guide.tsx` was a static overview rather than an interactive first-open setup wizard prompting both local and cloud AI connections, read-only Google Drive, and a workspace walkthrough.
+- **Decision:**
+  1. **Local-first Quick Brief guard + explicit model picker:** `POST /api/briefs` never silently falls back to a cloud API when `provider` is omitted (only auto-picks a running local model, otherwise returns HTTP 400). `QuickBriefModal` adds **3 · Model for this brief** (defaults to running/on-disk local model, explicitly labels cloud APIs, and auto-starts an on-disk local model cleanly with load-wait in `Briefs._run`).
+  2. **Clean smoke checks & clickable warning popover:** Optional uninstalled tools (`claude` CLI, Hermes router when unconfigured) report `ok=True` with an optional note; `TopBar`'s smoke chip is now a clickable button opening a plain-language details popover (`SmokeChip`).
+  3. **Read-only Google Drive Sign-in + Folder Picker + Inbox Quick Brief ingestion:** Always show `GoogleCard` in **Bookshelf → Sources** and in the Setup Wizard; add `GET /api/google/folders` and `POST /api/google/folders` to pick My Drive folders read-only (no Drive for desktop required) and persist `gdrive` in `config.local.toml`. When a Drive source syncs new/changed indexed files while a local model is ready, automatically queue up to 5 local Executive Quick Briefs (`propose_to_inbox=True`) so each lands as an approval card in the **Inbox**.
+  4. **3-step Interactive Setup & Guide Wizard (`Guide.tsx`, `sageos.guide.v2`):** Opens on first run (and from `? GUIDE`): Step 1 prompts both **Local AI** and **Cloud AIs (connected accounts, no Sage OS server)** side-by-side; Step 2 embeds local file drop + **Google Drive (read-only)**; Step 3 shows the workspace feature map and launches the 7-step live spotlight tour (including the IDE Terminal).
+  5. **Updated sequence:** `0.38.0` (this pass) → `0.39.0` (Personal Agents & Task Swarms studio) → `0.40.0` (Offline Local OCR `S2`) → Wave 1 tester invites.
+- **Revisit if:** users want Google Drive polling on a background timer (in addition to Sync now) or want to customize the default Drive Inbox Quick Brief style.
+
+
 
 

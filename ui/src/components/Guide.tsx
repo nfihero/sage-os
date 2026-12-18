@@ -1,13 +1,20 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import type { Panels } from "../types";
+import { get } from "../api";
+import type { EngineModel, EngineState, Panels } from "../types";
+import { shortModel } from "../util";
+import AddDocs from "./AddDocs";
+import type { ConnectSection } from "./Connect";
+import { GoogleCard } from "./Sources";
 
 /**
- * The guide (D18): why Sage OS exists, then a tour that points at each panel. Opens on a first visit
- * (or with `?guide` in the URL) and from the GUIDE chip. Facts here come from DECISIONS.md; keep them
- * in step when a decision changes.
+ * First-open Setup Wizard & Interactive Guide (D18, D54):
+ * 1) Set up Local AI & optional Cloud AIs side-by-side (connected accounts, no Sage OS server).
+ * 2) Connect local documents or Google Drive (read-only) for Inbox Quick Brief ingestion.
+ * 3) Feature map + live spotlight tour of every panel (including the IDE Terminal).
  */
 
-const SEEN = "sageos.guide.seen";
+const SEEN = "sageos.guide.v2";
+const SOLID = { background: "var(--color-cyan)", color: "var(--color-void)" };
 
 export function guideSeen(): boolean {
   try { return !!localStorage.getItem(SEEN) && !new URLSearchParams(location.search).has("guide"); } catch { return false; }
@@ -16,47 +23,60 @@ function markSeen() {
   try { localStorage.setItem(SEEN, "1"); } catch { /* private mode */ }
 }
 
-// Written for someone who has never used a local AI app (D41.1, D51): plain words, local-AI-first.
-const START: [string, string][] = [
-  ["Start a local AI", "Pick Fast & Light or Higher Quality. It runs on this computer, free and offline — nothing leaves your machine."],
-  ["Drop your documents", "Add PDFs, lecture slides, spreadsheets or memos. Hit SUMMARIZE for a cited Executive Brief, Study Guide or Financial brief."],
-  ["Save & ask with citations", "Save briefs to your Bookshelf in one click (with exact undo), and ask follow-up questions that cite your files."],
-];
-
-const RULES: [string, string][] = [
-  ["Private on this computer.", "Local AI runs directly on your machine with no subscription and no account. Your files stay here."],
-  ["Nothing enters without you.", "Summaries save only when you click Save, and chapter-by-chapter digests wait in your Inbox first."],
-  ["Every fact shows its source.", "Quick Briefs cite page or slide numbers, and chat answers show the exact notes and files they read."],
-  ["Everything can be undone.", "Bookshelf → History puts your notes back byte for byte. Optional cloud AIs live in ⚙ SETTINGS."],
+const MAP: [string, string, string][] = [
+  ["Planet Card (left)", "Your active AI", "Shows live thinking, tool calls, and 1-click Start & Chat for on-disk local models."],
+  ["Chat + IDE Terminal", "Ask & watch it work", "Every answer cites your files. Expand TERMINAL below the chat for live thinking, tool calls, and Engine Logs."],
+  ["SUMMARIZE (top bar)", "Quick Briefs", "Drop any PDF, slides, or filing for an Executive Brief, Study Guide, or Financial summary — always picks your chosen model."],
+  ["BOOKSHELF (top bar)", "Notes & Sources", "Your private markdown notes, connected folders/Google Drive, Deep Digests, and byte-exact Undo history."],
+  ["INBOX (right)", "Approve before filing", "New Google Drive briefs, Deep Digests, and AI-suggested notes wait here until you Approve or Reject."],
+  ["SEARCH (top centre)", "Find by meaning", "Press Ctrl/⌘+K anywhere to search notes and documents, or press Enter to ask your AI directly."],
 ];
 
 type Step = { target: string; title: string; body: string };
 const STEPS: Step[] = [
-  { target: '[data-tour="agent"]', title: "Your local AI",
-    body: "The AI answering you. Its planet lights up when it's ready and moves while it thinks or summarizes." },
+  { target: '[data-tour="agent"]', title: "Your AI & Planet Card",
+    body: "Start a local model in one click right here. While answering, the planet pulses and lists every tool action it takes." },
+  { target: '[data-testid="agent-terminal"]', title: "IDE Terminal (thinking & work)",
+    body: "Expand TERMINAL beneath any chat to inspect live model thinking, each source search or note draft, and optional raw llama-server logs." },
   { target: '[data-tour="brief"]', title: "Summarize any document",
-    body: "Drop a PDF, slide deck or filing for a fast Executive Brief, Study Guide or Financial summary with page citations." },
+    body: "Drop a PDF, slide deck, or filing for a cited Executive Brief, Study Guide, or Financial summary using the model you choose." },
   { target: '[data-tour="search"]', title: "Search and ask",
     body: "Type to search your notes and documents by meaning. Press Enter to ask your AI; under its reply you'll see what it read." },
   { target: '[data-tour="inbox"]', title: "Inbox: things that need your OK",
-    body: "Long textbook digests and AI-suggested notes arrive here so you can review, edit or drop each one before it's filed." },
+    body: "New Google Drive briefs, textbook digests, and AI-drafted notes arrive here so you can approve, edit, or reject before anything is filed." },
   { target: '[data-testid="bookshelf-open"]', title: "Bookshelf: your notes and files",
-    body: "Browse your saved briefs, notes, source files, Deep Digests, and exact undo History." },
-  { target: '[data-tour="guide"]', title: "That's it",
-    body: "Open ? GUIDE any time. Want to tell us what worked or broke? Click FEEDBACK / REPORT right next to it." },
+    body: "Browse saved briefs, connect Google Drive (read-only) or local folders, run Deep Digests, and undo any save byte for byte." },
+  { target: '[data-tour="guide"]', title: "Reopen this guide anytime",
+    body: "Click ? GUIDE whenever you want to add another AI, connect Google Drive, or replay this tour." },
 ];
 
-export default function Guide({ open, panels, onClose, onBookshelf }: {
+type ConnInfo = {
+  engine: { installed: boolean; serving: { id: string; ready: boolean } | null };
+  claude: { connected: boolean; cli: boolean; logged_in: boolean | null };
+  ollama: { connected: boolean };
+  cloud: { id: string; label: string; connected: boolean }[];
+};
+
+export default function Guide({ open, panels, onClose, onBookshelf, onModels, onConnect, onStartLocal }: {
   open: "why" | "tour" | null; panels: Panels; onClose: () => void; onBookshelf: () => void;
+  onModels?: () => void; onConnect?: (s?: ConnectSection) => void; onStartLocal?: (modelId: string) => Promise<void> | void;
 }) {
   const [mode, setMode] = useState<"why" | "tour" | null>(open);
-  useEffect(() => setMode(open), [open]);
+  const [tab, setTab] = useState<0 | 1 | 2>(0);
+  const [eng, setEng] = useState<EngineState | null>(null);
+  const [conn, setConn] = useState<ConnInfo | null>(null);
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => { setMode(open); if (open === "why") setTab(0); }, [open]);
   useEffect(() => {
     if (!mode) return;
+    get<EngineState>("/api/engine").then(setEng).catch(() => {});
+    get<ConnInfo>("/api/connections").then(setConn).catch(() => {});
     const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, [mode]);
+  }, [mode, panels.engine?.serving?.id]);
+
   const close = () => { markSeen(); onClose(); };
 
   if (!mode) return null;
@@ -64,68 +84,195 @@ export default function Guide({ open, panels, onClose, onBookshelf }: {
 
   const notes = panels.vault?.count ?? 0;
   const docs = (panels.sources?.sources ?? []).reduce((n, s) => n + s.files, 0);
-  const proposals = (panels.inbox ?? []).filter((i) => i.source === "bookshelf").length;
   const waiting = (panels.inbox ?? []).length;
+  const localModels: EngineModel[] = [
+    ...(eng?.local ?? []),
+    ...(eng?.catalog ?? []).filter((m) => m.installed && !(m as any).micro),
+  ].filter((m) => m.fit !== "too big");
+  const firstLocal = localModels[0] ?? null;
+  const serving = panels.engine?.serving ?? eng?.serving;
+  const cloudConnected = (conn?.cloud ?? []).filter((c) => c.connected);
+  const hasAnyAi = !!serving || localModels.length > 0 || cloudConnected.length > 0 || !!conn?.claude?.logged_in || !!conn?.ollama?.connected;
+
+  const startQuick = async () => {
+    if (!firstLocal || !onStartLocal) return;
+    setStarting(true);
+    try {
+      await onStartLocal(firstLocal.id);
+      close();
+    } finally {
+      setStarting(false);
+    }
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-center overflow-auto bg-void/75 p-3 backdrop-blur-sm sm:p-8" onClick={close}>
-      <div className="panel guide my-auto h-auto w-full max-w-[920px] flex-none" onClick={(e) => e.stopPropagation()}
+    <div className="fixed inset-0 z-50 flex justify-center overflow-auto bg-void/75 p-3 backdrop-blur-sm sm:p-6" onClick={close}>
+      <div className="panel guide my-auto h-auto w-full max-w-[960px] flex-none" onClick={(e) => e.stopPropagation()}
         role="dialog" aria-modal="true" aria-labelledby="guide-title" data-testid="guide">
         <div className="panel-head">
-          <span className="tab">GUIDE</span>
-          <span className="text-mute normal-case tracking-normal">private local AI · document summaries · cited Bookshelf</span>
+          <span className="tab">SETUP &amp; GUIDE</span>
+          <span className="min-w-0 flex-1 truncate normal-case tracking-normal text-mute">
+            local &amp; cloud AI setup · read-only Drive · workspace tour
+          </span>
           <button onClick={close} className="ml-auto text-mute hover:text-cyan" aria-label="close guide">✕</button>
         </div>
-        <div className="flex flex-col gap-6 p-5 sm:p-8">
-          <header className="flex flex-col gap-3">
-            <h1 id="guide-title" className="display glow-cyan text-[clamp(26px,4vw,40px)] leading-[1.05] tracking-[.06em]">
-              Private AI that knows your documents
-            </h1>
-            <p className="guide-copy text-[14px] leading-relaxed text-ink/90">
-              Sage OS runs a local AI right on your computer. Drop in your PDFs, lecture slides or filings to get cited
-              summaries and answers — and build a personal Bookshelf that never changes without your OK.
-            </p>
-          </header>
 
-          <section aria-labelledby="guide-start">
-            <h2 id="guide-start" className="display mb-3 text-[11px] text-mute">How to start</h2>
-            <ol className="m-0 grid list-none gap-4 p-0 sm:grid-cols-3">
-              {START.map(([step, what], i) => (
-                <li key={step} className="flex gap-3">
-                  <span className="font-dot glow-cyan text-[22px] leading-none">{i + 1}</span>
-                  <span><span className="copy block text-[14px] text-ink">{step}</span>
-                    <span className="copy mt-1 block text-[12.5px] leading-snug text-ink/75">{what}</span></span>
-                </li>
-              ))}
-            </ol>
-          </section>
+        {/* Step selector */}
+        <div className="flex flex-wrap gap-1.5 border-b border-cyan/20 px-5 py-2.5">
+          {[
+            [0, "1 · AI Setup (Local & Cloud)", hasAnyAi ? "✓" : ""],
+            [1, "2 · Documents & Google Drive", docs > 0 || panels.sources?.google?.connected ? "✓" : ""],
+            [2, "3 · How to Use Sage OS", ""],
+          ].map(([idx, label, check]) => (
+            <button key={String(idx)} onClick={() => setTab(idx as 0 | 1 | 2)}
+              className={`chip h-7 px-3 ${tab === idx ? "" : "mute"}`}
+              style={tab === idx ? SOLID : undefined}>
+              {label}{check ? ` ${check}` : ""}
+            </button>
+          ))}
+        </div>
 
-          <section aria-labelledby="guide-rules">
-            <h2 id="guide-rules" className="display mb-2 text-[11px] text-mute">What you can count on</h2>
-            <ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-              {RULES.map(([rule, why]) => (
-                <li key={rule} className="border-l-2 border-cyan/40 pl-3">
-                  <div className="copy text-[13px] text-ink">{rule}</div>
-                  <div className="copy text-[12px] leading-snug text-mute">{why}</div>
-                </li>
-              ))}
-            </ul>
-            <p className="guide-copy mt-3 text-[12px] leading-snug text-mute">
-              One exception: Claude Code, if you connect it, can run programs in a folder you give it. It asks you in the
-              Inbox before each one.
-            </p>
-          </section>
+        <div className="flex flex-col gap-5 p-5 sm:p-6">
+          {tab === 0 && (
+            <>
+              <div>
+                <h1 id="guide-title" className="display glow-cyan m-0 text-[clamp(22px,3vw,32px)] leading-tight tracking-[.05em]">
+                  Choose how Sage OS thinks
+                </h1>
+                <p className="copy mt-1.5 text-[13.5px] text-ink/85">
+                  No Sage OS account needed — everything stays on this computer. Set up a private local model, connect cloud accounts you already use, or both.
+                </p>
+              </div>
 
-          <section className="flex flex-col gap-3 border-t border-cyan/20 pt-4 sm:flex-row sm:items-center">
+              <div className="grid gap-4 md:grid-cols-2">
+                {/* Local AI Card */}
+                <div className="flex flex-col gap-3 border border-cyan/45 bg-cyan/[.04] p-4">
+                  <div className="flex items-center gap-2">
+                    <span className={`light ${serving?.ready || localModels.length > 0 ? "up" : "idle"}`} />
+                    <span className="display text-[14px] tracking-[.1em] text-cyan">LOCAL AI · FREE &amp; PRIVATE</span>
+                  </div>
+                  <p className="copy m-0 text-[13px] leading-snug text-ink/80">
+                    Runs directly on this computer with <code>llama.cpp</code>. Nothing leaves your machine — works offline on laptops (Qwen 3.5 4B is ~2.7 GB).
+                  </p>
+                  <div className="copy text-[12px] text-mute">
+                    {serving ? <>Running: <b className="text-cyan">{shortModel(serving.id)}</b></>
+                      : localModels.length > 0 ? <>Found <b className="text-ink">{localModels.length}</b> local model{localModels.length === 1 ? "" : "s"} on disk ({shortModel(firstLocal!.label)}).</>
+                      : "No local model downloaded yet."}
+                  </div>
+                  <div className="mt-auto flex flex-wrap gap-2 pt-1">
+                    {!serving && firstLocal && onStartLocal && (
+                      <button className="chip h-8 px-3 font-semibold" style={SOLID} disabled={starting} onClick={startQuick}>
+                        {starting ? "STARTING…" : `START ${shortModel(firstLocal.label).slice(0, 16).toUpperCase()} & CHAT`}
+                      </button>
+                    )}
+                    {onModels && (
+                      <button className="chip h-8 px-3" style={!firstLocal && !serving ? SOLID : undefined}
+                        onClick={() => { markSeen(); onClose(); onModels(); }}>
+                        {localModels.length > 0 ? "ALL LOCAL MODELS →" : "DOWNLOAD LOCAL MODEL →"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Cloud AI Card */}
+                <div className="flex flex-col gap-3 border border-cyan/25 bg-void/40 p-4">
+                  <div className="flex items-center gap-2">
+                    <span className={`light ${cloudConnected.length > 0 || conn?.claude?.logged_in ? "up" : "idle"}`} />
+                    <span className="display text-[14px] tracking-[.1em] text-ink">CLOUD AIs · OPTIONAL SIGN-IN</span>
+                  </div>
+                  <p className="copy m-0 text-[13px] leading-snug text-ink/75">
+                    Connect Gemini (free tier), ChatGPT, or your Claude plan for heavier reasoning. Keys stay in your OS keychain and are only used when you explicitly pick them.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {([
+                      ["gemini", "Gemini", conn?.cloud.some((c) => c.id === "gemini" && c.connected)],
+                      ["openai", "ChatGPT", conn?.cloud.some((c) => c.id === "openai" && c.connected)],
+                      ["claude", "Claude Code", !!conn?.claude?.logged_in],
+                      ["ollama", "Ollama", !!conn?.ollama?.connected],
+                    ] as [ConnectSection, string, boolean][]).map(([sec, name, ok]) => (
+                      <button key={sec} className={`chip h-8 justify-between px-2.5 ${ok ? "" : "mute"}`}
+                        onClick={() => { markSeen(); onClose(); onConnect?.(sec); }}>
+                        <span>{name}</span>
+                        <span className="text-[10.5px]">{ok ? "✓ connected" : "connect →"}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 1 && (
+            <>
+              <div>
+                <h1 id="guide-title" className="display glow-cyan m-0 text-[clamp(22px,3vw,30px)] leading-tight tracking-[.05em]">
+                  Connect your documents (read-only)
+                </h1>
+                <p className="copy mt-1.5 text-[13.5px] text-ink/85">
+                  Drop PDFs, lecture slides, or filings directly into Sage OS, or sign in with Google Drive (read-only) so new files automatically land in your Inbox as local Quick Briefs.
+                </p>
+              </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="flex flex-col gap-2">
+                  <div className="display text-[12px] tracking-[.14em] text-cyan">LOCAL FILES &amp; FOLDERS</div>
+                  <AddDocs />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <div className="display text-[12px] tracking-[.14em] text-cyan">GOOGLE DRIVE (READ-ONLY)</div>
+                  {panels.sources?.google ? (
+                    <GoogleCard g={panels.sources.google} />
+                  ) : (
+                    <p className="copy text-[12.5px] text-mute">Open Bookshelf → Sources to manage Google Drive.</p>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 2 && (
+            <>
+              <div>
+                <h1 id="guide-title" className="display glow-cyan m-0 text-[clamp(22px,3vw,30px)] leading-tight tracking-[.05em]">
+                  How to traverse Sage OS
+                </h1>
+                <p className="copy mt-1.5 text-[13.5px] text-ink/85">
+                  Every area of the workspace has one job. Nothing is ever saved to your Bookshelf without your approval, and every save can be undone byte for byte.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {MAP.map(([where, role, desc]) => (
+                  <div key={where} className="border-l-2 border-cyan/40 bg-cyan/[.02] px-3 py-2">
+                    <div className="flex items-baseline gap-2">
+                      <span className="display text-[12.5px] tracking-[.08em] text-cyan">{where}</span>
+                      <span className="copy text-[11.5px] text-mute">· {role}</span>
+                    </div>
+                    <p className="copy mb-0 mt-1 text-[12.5px] leading-snug text-ink/80">{desc}</p>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          <section className="flex flex-wrap items-center gap-3 border-t border-cyan/20 pt-4">
             <div className="readout flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-ink/85" data-testid="guide-now">
               <span><span className="font-dot text-[16px] text-cyan">{notes}</span> notes</span>
               <span><span className="font-dot text-[16px] text-cyan">{docs}</span> documents</span>
-              <span><span className="font-dot text-[16px] text-amber">{waiting}</span> waiting for your OK{proposals ? ` (${proposals} notes to approve)` : ""}</span>
+              <span><span className="font-dot text-[16px] text-amber">{waiting}</span> waiting in Inbox</span>
             </div>
-            <div className="flex gap-2 sm:ml-auto">
-              <button className="chip" onClick={() => { markSeen(); onClose(); onBookshelf(); }}
-                title="Your notes and documents">OPEN BOOKSHELF</button>
-              <button className="chip amber" onClick={() => setMode("tour")} data-testid="guide-tour" autoFocus>TAKE THE TOUR →</button>
+            <div className="ml-auto flex flex-wrap gap-2">
+              {tab > 0 && <button className="chip mute h-8 px-3" onClick={() => setTab((tab - 1) as 0 | 1 | 2)}>← BACK</button>}
+              {tab < 2 ? (
+                <button className="chip h-8 px-4 font-semibold" style={SOLID} onClick={() => setTab((tab + 1) as 0 | 1 | 2)}>
+                  NEXT STEP →
+                </button>
+              ) : (
+                <>
+                  <button className="chip mute h-8 px-3" onClick={() => { markSeen(); onClose(); onBookshelf(); }}>OPEN BOOKSHELF</button>
+                  <button className="chip amber h-8 px-4 font-semibold" onClick={() => setMode("tour")} data-testid="guide-tour" autoFocus>
+                    TAKE INTERACTIVE TOUR →
+                  </button>
+                </>
+              )}
             </div>
           </section>
         </div>
@@ -148,7 +295,6 @@ function Tour({ onDone }: { onDone: () => void }) {
       setRect(r && r.width > 0 && r.height > 0 ? r : null);    // hidden on this layout (phone tabs): centre the card
     };
     measure();
-    // panels slide in and the top bar can wrap as data arrives: follow the layout, not just the window
     const ro = new ResizeObserver(measure);
     ro.observe(document.body);
     const el = document.querySelector(step.target);
@@ -159,7 +305,7 @@ function Tour({ onDone }: { onDone: () => void }) {
   }, [i]);
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && (e.target as HTMLElement)?.closest?.("button")) return;   // the focused button handles it
+      if (e.key === "Enter" && (e.target as HTMLElement)?.closest?.("button")) return;
       if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); last ? onDone() : setI(i + 1); }
       if (e.key === "ArrowLeft" && i > 0) setI(i - 1);
     };
@@ -167,9 +313,7 @@ function Tour({ onDone }: { onDone: () => void }) {
     return () => window.removeEventListener("keydown", keys);
   }, [i]);
 
-  // Put the card beside the spotlight: right of it if there's room, else left, else below/above, else centred.
   const W = Math.min(340, window.innerWidth - 24), pad = 14;
-  // (no CSS transform for centring: the panel's entrance animation owns `transform`)
   let style: React.CSSProperties = { left: (window.innerWidth - W) / 2, top: Math.max(12, window.innerHeight / 2 - 120), width: W };
   if (rect) {
     const vw = window.innerWidth, vh = window.innerHeight;

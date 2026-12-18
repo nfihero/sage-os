@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { get, post } from "../api";
-import type { BriefJob, BriefStyle, Panels, SourceHit } from "../types";
+import type { AI, BriefJob, BriefStyle, Panels, SourceHit } from "../types";
 import { ago, shortModel, useNow } from "../util";
 import AddDocs, { type UploadedDoc } from "./AddDocs";
 import { Meter, Num } from "./Readout";
@@ -129,10 +129,43 @@ export default function QuickBriefModal({ panels, initial, onClose, onOpenNote, 
   }, [q, creating]);
 
   const engine = panels.engine?.serving;
+  const [ais, setAis] = useState<AI[]>([]);
+  const [pickedKey, setPickedKey] = useState<string>("");
+
+  useEffect(() => {
+    let alive = true;
+    get<{ ais: AI[] }>("/api/ais").then((r) => {
+      if (!alive) return;
+      const list = (r.ais ?? []).filter((a) => a.agent === "chat" && a.provider && a.model);
+      setAis(list);
+      setPickedKey((cur) => {
+        if (cur && list.some((a) => `${a.provider}|${a.model}` === cur)) return cur;
+        // Default strictly to local models (running first, then on-disk). Never silently pick a cloud API (D54).
+        const runningLocal = list.find((a) => a.provider === "engine" && a.loaded);
+        const anyLocal = list.find((a) => a.kind === "local");
+        const pick = runningLocal ?? anyLocal ?? null;
+        return pick ? `${pick.provider}|${pick.model}` : "";
+      });
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [engine?.id, engine?.ready]);
+
+  const pickedAi = useMemo(
+    () => ais.find((a) => `${a.provider}|${a.model}` === pickedKey) ?? null,
+    [ais, pickedKey],
+  );
+
   const startBrief = async (targetDoc: { source: string; path: string }, pickStyle: BriefStyle) => {
+    if (!pickedAi) {
+      setErr("No model is chosen for this brief. Start a local model or explicitly pick one above.");
+      return;
+    }
     setBusy(true); setErr(null);
     try {
-      const job = await post<BriefJob>("/api/briefs", { source: targetDoc.source, path: targetDoc.path, style: pickStyle });
+      const job = await post<BriefJob>("/api/briefs", {
+        source: targetDoc.source, path: targetDoc.path, style: pickStyle,
+        provider: pickedAi.provider, model: pickedAi.model,
+      });
       setDetail(job);
       setSelectedId(job.id);
       setCreating(false);
@@ -272,15 +305,55 @@ export default function QuickBriefModal({ panels, initial, onClose, onOpenNote, 
                   </div>
                 </div>
 
+                <div className="flex flex-col gap-2">
+                  <h2 className="display m-0 text-[16px] normal-case tracking-[.05em] text-ink">3 · Model for this brief</h2>
+                  {ais.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select value={pickedKey} onChange={(e) => { setPickedKey(e.target.value); setErr(null); }}
+                        aria-label="Model for this brief" data-testid="brief-model-select"
+                        className="copy min-w-[260px] flex-1 border border-cyan/35 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan">
+                        {!pickedKey && <option value="">— No local model chosen (pick a model) —</option>}
+                        {ais.filter((a) => a.kind === "local").length > 0 && (
+                          <optgroup label="On this computer (free · private)">
+                            {ais.filter((a) => a.kind === "local").map((a) => (
+                              <option key={`${a.provider}|${a.model}`} value={`${a.provider}|${a.model}`}>
+                                {a.name ?? shortModel(a.model ?? "")} {a.loaded ? "(running)" : "(on disk · starts automatically)"}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {ais.filter((a) => a.kind === "cloud").length > 0 && (
+                          <optgroup label="Cloud AIs (uses your API key / credits)">
+                            {ais.filter((a) => a.kind === "cloud").map((a) => (
+                              <option key={`${a.provider}|${a.model}`} value={`${a.provider}|${a.model}`}>
+                                {a.label} (cloud)
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                      <button className="chip mute h-8" onClick={onModels}>MODELS</button>
+                    </div>
+                  ) : (
+                    <div className="copy flex flex-wrap items-center gap-2 border border-amber/45 bg-amber/5 px-3 py-2 text-[12.5px] text-amber">
+                      <span className="min-w-0 flex-1">No model is ready yet. Download or start a local model first so your document stays private on this computer.</span>
+                      <button className="chip h-7" onClick={onModels}>OPEN MODELS →</button>
+                    </div>
+                  )}
+                  {ais.length > 0 && !pickedAi && (
+                    <div className="copy border border-amber/45 bg-amber/5 px-3 py-1.5 text-[12px] text-amber">
+                      No local model is chosen for this brief. Pick a cloud model above if you want to use API credits, or open <b>MODELS</b> to start a local model.
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex flex-wrap items-center gap-3 border-t border-cyan/15 pt-3">
-                  <button className="chip h-9 px-5 font-semibold" style={SOLID} disabled={!doc || !!doc.scanned || busy}
+                  <button className="chip h-9 px-5 font-semibold" style={SOLID} disabled={!doc || !!doc.scanned || !pickedAi || busy}
                     onClick={() => doc && startBrief(doc, style)}>
                     {busy ? "STARTING…" : `CREATE ${BRIEF_STYLES.find((s) => s.id === style)?.label.toUpperCase()} →`}
                   </button>
-                  {!engine?.ready && (
-                    <button className="chip mute h-9" onClick={onModels} title="No local model is loaded right now">
-                      START A LOCAL MODEL →
-                    </button>
+                  {pickedAi?.kind === "cloud" && (
+                    <span className="copy text-[11.5px] text-amber">Runs on {pickedAi.where} (cloud API)</span>
                   )}
                   {doc && !doc.scanned && onDeepDigest && (
                     <button className="copy ml-auto text-[12px] text-mute hover:text-cyan"

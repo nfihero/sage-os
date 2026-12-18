@@ -12,6 +12,21 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.38.0] — 2026-12-17
+
+First-open Setup & Guide Wizard, local-first Quick Brief model picker, clickable clean smoke checks, and read-only Google Drive folder picker with automatic Inbox Quick Brief ingestion (D54).
+**Gate: 381 Linux pytest passed (3 new tests in `test_setup_drive_brief.py`), UI build clean, visually verified at 1440×900, 1366×768 and 375×812.**
+
+### Added
+- **3-step Interactive Setup & Guide Wizard (`Guide.tsx`):** Opens on first visit (and from **? GUIDE**) with side-by-side **Local AI** and **Cloud AI** account setup (no Sage OS server), local files + **Google Drive (read-only)** connection, a 6-area workspace map, and a 7-step spotlight tour covering the IDE Terminal.
+- **Read-only Google Drive folder picker & Inbox Quick Brief ingestion:** **Google Drive (read-only)** is always visible in **Bookshelf → Sources** and the Setup Wizard (`GET/POST /api/google/folders` — pick My Drive folders without Drive for desktop). New/changed files synced from Drive automatically generate local Executive Quick Brief proposals in the **Inbox** (up to 5 per sync when a local model is ready) for 1-click approval into the Bookshelf.
+- **Quick Brief explicit Model Picker:** Added **3 · Model for this brief** inside Quick Brief showing running local models, on-disk local models (auto-start + load-wait), and explicitly labelled cloud models.
+- **Clickable health check popover (`SmokeChip`):** Top-bar health warnings now open a plain-language details popover on click instead of a dead hover-only badge.
+
+### Fixed
+- **Quick Brief never silently hits cloud APIs:** `POST /api/briefs` no longer falls back to connected cloud providers (like OpenAI) when no local model is running; it prompts the user clearly instead.
+- **No false-positive smoke errors on fresh Mac/Windows installs:** Uninstalled optional tools (`claude` CLI, Hermes router when Hermes is not configured) no longer trigger a red `⚠ 1 smoke` warning.
+
 ## [0.37.0] — 2026-12-10
 
 Duplicate-model fix, one-click local chat, and IDE-style workspace with live Planet Card actions and docked Terminal (D53).

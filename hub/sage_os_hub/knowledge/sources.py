@@ -288,6 +288,7 @@ class SourceLibrary:
             stale = (row[0] if row else None) != EXTRACT_VERSION    # extraction changed: re-read every file
         try:
             keep = set()
+            changed_files: list[str] = []
             for i, (src, rel) in enumerate(take):
                 if progress and i % 25 == 0:
                     progress(name, i, len(take))
@@ -345,6 +346,8 @@ class SourceLibrary:
                     self._store(name, rel, st, status, reason, text)
                     stats["copied"] += 1
                     stats["indexed"] += status == "indexed"
+                    if status == "indexed":
+                        changed_files.append(rel)
                     keep.add(rel)
                 except OSError as exc:
                     skipped.append((rel, f"copy failed ({exc.strerror or type(exc).__name__})"))
@@ -367,7 +370,7 @@ class SourceLibrary:
                 self.db.commit()
         finally:
             self.syncing = None
-        return stats | {"seconds": round(time.time() - started, 1)}
+        return stats | {"seconds": round(time.time() - started, 1), "changed_files": changed_files}
 
     def _store(self, name, rel, st, status, reason, text):
         with self.lock:

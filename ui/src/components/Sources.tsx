@@ -38,7 +38,7 @@ export default function Sources({ panel, doc, onBrief }: {
         </div>
         <div className="panel-body text-[12.5px]">
           {!q.trim() && <div className="mb-3"><AddDocs compact={sources.some((s) => s.files > 0)} onBrief={onBrief} /></div>}
-          {!q.trim() && data?.google && sources.some((s) => s.google) && <GoogleCard g={data.google} />}
+          {!q.trim() && data?.google && <GoogleCard g={data.google} />}
           {!q.trim() && sources.map((s) => <SourceCard key={s.name} s={s} />)}
           {q.trim() && hits && (
             <div className="flex flex-col gap-1.5">
@@ -63,9 +63,16 @@ export default function Sources({ panel, doc, onBrief }: {
   );
 }
 
-/** Google Docs, Sheets and Slides come through the Drive API (D22): read-only consent in the user's browser. */
-function GoogleCard({ g }: { g: GoogleStatus }) {
+/** Google Drive read-only connector + folder picker (D22.5, D54): OAuth in browser, no Drive for desktop needed. */
+export function GoogleCard({ g, onSynced }: { g: GoogleStatus; onSynced?: () => void }) {
   const [err, setErr] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [loadingFolders, setLoadingFolders] = useState(false);
+  const [savingFolders, setSavingFolders] = useState(false);
+  const [folders, setFolders] = useState<{ id: string; name: string; path: string }[]>([]);
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set());
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+
   const connect = async () => {
     setErr(null);
     const tab = window.open("about:blank", "_blank");     // opened in the click, so it isn't blocked
@@ -77,26 +84,83 @@ function GoogleCard({ g }: { g: GoogleStatus }) {
     } catch (e) { tab?.close(); setErr(String((e as Error).message ?? e)); }
   };
   const disconnect = async () => {
-    setErr(null);
+    setErr(null); setPicking(false); setSavedNote(null);
     try { await post("/api/google/disconnect"); } catch (e) { setErr(String((e as Error).message ?? e)); }
   };
+  const openPicker = async () => {
+    setErr(null); setSavedNote(null); setPicking(true); setLoadingFolders(true);
+    try {
+      const r = await get<{ folders: { id: string; name: string; path: string }[]; selected: string[] }>("/api/google/folders");
+      setFolders(r.folders);
+      setChosen(new Set(r.selected.map((s) => (s.startsWith("My Drive/") ? s : `My Drive/${s}`))));
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+      setPicking(false);
+    }
+    setLoadingFolders(false);
+  };
+  const toggleFolder = (path: string) => setChosen((prev) => {
+    const next = new Set(prev);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    return next;
+  });
+  const saveFolders = async () => {
+    const list = [...chosen];
+    if (!list.length) { setErr("Pick at least one folder to sync."); return; }
+    setSavingFolders(true); setErr(null);
+    try {
+      await post("/api/google/folders", { folders: list });
+      setPicking(false);
+      setSavedNote(`Syncing ${list.length} folder${list.length === 1 ? "" : "s"} read-only. New files will appear as Quick Briefs in your Inbox.`);
+      onSynced?.();
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setSavingFolders(false);
+  };
+
   return (
-    <div className="mb-3 border border-cyan/20 p-2 text-[11.5px]">
+    <div className="mb-3 border border-cyan/25 bg-cyan/[.02] p-2.5 text-[11.5px]" data-testid="google-drive-card">
       <div className="flex items-center gap-2">
-        <span className="display text-[12px] text-cyan">Google Drive</span>
+        <span className="display text-[12px] text-cyan">Google Drive (read-only)</span>
         <span className={`light ${g.connected ? "up" : "idle"}`} />
-        <span className="min-w-0 flex-1 truncate text-mute">{g.connected ? `connected, read-only${g.account ? ` · ${g.account}` : ""}` : "not connected"}</span>
+        <span className="min-w-0 flex-1 truncate text-mute">{g.connected ? `connected${g.account ? ` · ${g.account}` : ""}` : "not connected"}</span>
       </div>
-      <p className="mt-1 text-ink/75">
-        {g.connected ? "Google Docs, Sheets and Slides are exported and indexed on each sync. Drive is never changed."
-          : g.configured ? "Connect to bring in Google Docs, Sheets and Slides. Google asks you to sign in and allow read-only access."
-          : <>To include Google Docs, Sheets and Slides, save a Google OAuth client (Desktop app) as <code className="break-all">{g.client_file}</code>, then connect.</>}
+      <p className="copy mt-1 text-ink/75">
+        {g.connected ? "Choose Drive folders to sync read-only (no Drive for desktop needed). New files get a local Quick Brief card in your Inbox."
+          : g.configured ? "Sign in with Google to read chosen Drive folders (Docs, Sheets, Slides, PDFs). Sage OS never writes to your Drive."
+          : <>To connect Google Drive, place a Google Desktop OAuth client JSON at <code className="break-all">{g.client_file}</code>, then sign in.</>}
       </p>
-      <div className="mt-1.5 flex gap-1.5">
-        {!g.connected && <button className="chip" disabled={!g.configured} onClick={connect}>CONNECT GOOGLE DRIVE</button>}
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {!g.connected && <button className="chip" disabled={!g.configured} onClick={connect}>SIGN IN WITH GOOGLE</button>}
+        {g.connected && <button className="chip" onClick={openPicker} disabled={loadingFolders}>{loadingFolders ? "LOADING…" : "CHOOSE DRIVE FOLDERS"}</button>}
         {g.connected && <button className="chip mute" onClick={disconnect} title="Revoke Sage OS's access and forget the token">DISCONNECT</button>}
       </div>
-      {err && <div className="mt-1 text-red">{err}</div>}
+      {picking && (
+        <div className="mt-2 border-t border-cyan/20 pt-2">
+          <div className="mb-1.5 text-[11px] text-mute">Select folders from My Drive:</div>
+          {loadingFolders ? <div className="text-mute">loading folders<span className="dots" /></div> : folders.length === 0 ? (
+            <div className="text-mute">No folders found at the top level of My Drive.</div>
+          ) : (
+            <div className="flex max-h-40 flex-col gap-1 overflow-auto pr-1">
+              {folders.map((f) => (
+                <label key={f.id} className="flex cursor-pointer items-center gap-2 py-0.5 hover:text-cyan">
+                  <input type="checkbox" checked={chosen.has(f.path)} onChange={() => toggleFolder(f.path)} className="accent-cyan" />
+                  <span className="copy truncate text-[12px] text-ink">{f.name}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="mt-2 flex gap-1.5">
+            <button className="chip" disabled={savingFolders || chosen.size === 0} onClick={saveFolders}>
+              {savingFolders ? "SAVING…" : `SYNC ${chosen.size} FOLDER${chosen.size === 1 ? "" : "S"}`}
+            </button>
+            <button className="chip mute" onClick={() => setPicking(false)}>CANCEL</button>
+          </div>
+        </div>
+      )}
+      {savedNote && <div className="copy mt-1.5 text-cyan">{savedNote}</div>}
+      {err && <div className="mt-1.5 text-red">{err}</div>}
     </div>
   );
 }

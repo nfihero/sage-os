@@ -294,7 +294,7 @@ class Briefs:
                 full = extract_text(file_path)
         return file_path, full
 
-    def create(self, source: str, rel: str, style: str, provider: str, model: str) -> dict:
+    def create(self, source: str, rel: str, style: str, provider: str, model: str, propose_to_inbox: bool = False) -> dict:
         style = (style or "executive").strip().lower()
         if style not in STYLES:
             raise ValueError(f"style must be one of {', '.join(STYLES)}")
@@ -303,7 +303,7 @@ class Briefs:
         if info["scanned"]:
             raise ScannedDocumentError(
                 "This PDF looks like a scan (images only, with no selectable text). "
-                "Text-based PDFs work today; built-in offline OCR is coming next in v0.36.0."
+                "Text-based PDFs work today; built-in offline OCR is coming in a future update."
             )
         if not (full or "").strip():
             raise ValueError("This document has no readable text to summarize.")
@@ -328,6 +328,7 @@ class Briefs:
             self.db.commit()
 
         plan = {"single_pass": single_pass, "marked": marked, "text": text,
+                "propose_to_inbox": propose_to_inbox,
                 "secs": [{"idx": s.idx, "title": s.title, "pages": s.pages, "start": s.start, "end": s.end} for s in secs]}
         self.publish()
         self.start(bid, plan)
@@ -381,9 +382,23 @@ class Briefs:
             if provider is None:
                 raise RuntimeError(f"AI provider {job['provider']!r} isn't configured")
             if job["provider"] == "engine":
-                serving = self.hub.engine.serving if self.hub.engine else None
-                if not (serving and serving.get("ready")):
-                    raise RuntimeError("Start a local model first in MODELS (or from the home screen).")
+                e = self.hub.engine
+                serving = e.serving if e else None
+                if not serving:
+                    raise RuntimeError("Start a local model first in MODELS (or pick a model in Quick Brief).")
+                if not serving.get("ready"):
+                    await asyncio.to_thread(self._update, bid, stage="loading local model")
+                    self.publish()
+                    deadline = time.time() + 120
+                    while time.time() < deadline:
+                        if await asyncio.to_thread(e.check_ready):
+                            self.hub.panel("engine", e.status())
+                            break
+                        await asyncio.sleep(0.5)
+                    else:
+                        raise RuntimeError("Local model took too long to finish loading.")
+                    await asyncio.to_thread(self._update, bid, stage="summarizing" if plan["single_pass"] else "reading")
+                    self.publish()
 
             if plan["single_pass"]:
                 msgs = [{"role": "system", "content": SYSTEM},
@@ -443,6 +458,27 @@ class Briefs:
                 await asyncio.to_thread(self._update, bid, status="done", stage="done", markdown=md, error=None)
 
             self.hub.firstrun.mark("first_answer")
+            if plan.get("propose_to_inbox") and hasattr(self.hub, "bookshelf_tools"):
+                try:
+                    done_job = await asyncio.to_thread(self.get, bid)
+                    style_label = STYLES.get(done_job["style"], {}).get("label", done_job["style"])
+                    note_title = f"{done_job['title']} — {style_label}".strip()[:120]
+                    change = {
+                        "op": "create",
+                        "folder": "Summaries",
+                        "title": note_title,
+                        "type": "summary",
+                        "tags": ["summary", done_job["style"], "drive-inbox"],
+                        "source": f"{done_job['source']}/{done_job['path']}",
+                        "body": done_job["markdown"],
+                    }
+                    await self.hub.bookshelf_tools.propose(
+                        f"drive-brief:{done_job['model']}"[:200],
+                        [change],
+                        f"New file from {done_job['source']}: {done_job['title']} ({style_label})",
+                    )
+                except Exception as exc:                 # noqa: BLE001 -- never break brief completion
+                    log.warning("brief %s inbox proposal failed: %s", bid, exc)
             self.hub.event("knowledge", "bookshelf", "brief.done", {"brief": bid, "title": job["title"], "style": job["style"]})
             self.publish()
         except asyncio.CancelledError:

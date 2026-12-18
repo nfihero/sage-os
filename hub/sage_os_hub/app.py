@@ -579,7 +579,49 @@ class Hub:
         if any(s["indexed"] for s in self.sources.summary()["sources"]):
             self.firstrun.mark("first_document")
         self.semantic.wake.set()
+        # D54: Automatic Inbox Quick Brief ingestion for newly synced/changed Google Drive files (local model only).
+        spec = self.sources.specs.get(name)
+        changed = list(stats.get("changed_files") or [])
+        if spec and (spec.google or spec.api) and changed and self.engine:
+            serving = self.engine.serving
+            if serving and serving.get("ready"):
+                for rel in changed[:5]:
+                    try:
+                        await asyncio.to_thread(
+                            self.briefs.create, name, rel, "executive", "engine", serving["id"], True
+                        )
+                    except (KeyError, ScannedDocumentError, ValueError):
+                        continue
         return stats
+
+    def set_google_folders(self, folders: list[str]) -> dict:
+        """Register or update the read-only Google Drive API source ('gdrive') for chosen My Drive subfolders."""
+        cleaned: list[str] = []
+        for raw in folders:
+            f = str(raw or "").strip().strip("/")
+            if not f or ".." in f.split("/") or "\n" in f or "\r" in f:
+                continue
+            if f.startswith("My Drive/"):
+                f = f[len("My Drive/"):]
+            elif f == "My Drive":
+                f = ""
+            if f and f not in cleaned:
+                cleaned.append(f)
+        if not cleaned:
+            raise ValueError("Pick at least one folder in Google Drive.")
+        spec = SourceSpec("gdrive", Path("My Drive"), include=cleaned, google=True, api=True)
+        self.sources.specs["gdrive"] = spec
+        # Persist in config.local.toml (replacing any previous app-managed gdrive block).
+        cfg_file = self.cfg.local_config
+        text = cfg_file.read_text(encoding="utf-8-sig") if cfg_file.exists() else ""
+        text = re.sub(r"\n?\[\[sources\]\]\s*# google-drive-app[\s\S]*?(?=\n\[|\Z)", "", text)
+        inc_toml = ", ".join(json.dumps(x) for x in cleaned)
+        block = f"\n[[sources]]   # google-drive-app\nname = \"gdrive\"\npath = \"My Drive\"\napi = true\ngoogle = true\ninclude = [{inc_toml}]\n"
+        cfg_file.parent.mkdir(parents=True, exist_ok=True)
+        cfg_file.write_text(text.rstrip("\n") + "\n" + block, encoding="utf-8")
+        self.publish_sources()
+        self.event("knowledge", "sources", "sources.added", {"source": "gdrive", "folders": cleaned})
+        return {"source": "gdrive", "include": cleaned}
 
     # -- notes from sources (K6, D17) ---------------------------------------------------------------
     async def pending_sources(self) -> set[str]:
@@ -1904,27 +1946,31 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             if serving and serving.get("ready"):
                 provider, model = "engine", model or serving["id"]
             else:
+                # Local-first privacy rule (D54): never silently route a Quick Brief to a cloud API.
                 for p in await provider_models():
-                    if p["id"] == "hermes-router" or not p.get("models"):
+                    if p["id"] == "hermes-router" or p.get("kind") != "local" or not p.get("models"):
                         continue
                     provider = p["id"]
-                    if not model:
-                        if p.get("kind") == "cloud":
-                            fam = {"openai": "openai", "gemini": "gemini"}.get(p["id"], p["id"])
-                            order = [r["model"] for r in hub.usage.list["models"] if r["provider"] == fam]
-                            arranged = modelnames.arrange(fam, [x["id"] for x in p["models"]], order)
-                            model = arranged[0]["id"] if arranged else p["models"][0]["id"]
-                        else:
-                            model = p["models"][0]["id"]
+                    model = model or p["models"][0]["id"]
                     break
         if not provider:
-            raise HTTPException(400, "Start a local model first in MODELS (or from the home screen) to summarize documents.")
+            raise HTTPException(400, "No model is chosen for this brief. Start a local model or explicitly pick a model in Quick Brief.")
         if provider not in hub.providers:
             raise HTTPException(400, f"no model provider {provider!r}")
-        if not model and provider == "engine" and hub.engine:
-            model = (hub.engine.serving or {}).get("id")
+        if provider == "engine" and hub.engine:
+            if not model:
+                model = (hub.engine.serving or {}).get("id")
+            if model and hub.engine.binary():
+                serving = hub.engine.serving
+                if not serving or serving.get("id") != model:
+                    try:
+                        await asyncio.to_thread(hub.engine.start, model)
+                        hub.panel("engine", hub.engine.status())
+                        hub.event("system", "engine", "engine.started", {"model": model})
+                    except EngineError as exc:
+                        raise HTTPException(400, str(exc))
         if not model:
-            raise HTTPException(400, "Start a local model first in MODELS, or pick a model.")
+            raise HTTPException(400, "No model is chosen for this brief. Pick a model below or start a local model first.")
         try:
             job = await asyncio.to_thread(hub.briefs.create, body.source, body.path, body.style, provider, model)
         except KeyError:
@@ -1996,6 +2042,31 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
         await asyncio.to_thread(hub.drive.disconnect)
         hub.publish_sources()
         return hub.drive.status()
+
+    @app.get("/api/google/folders")
+    async def google_list_folders(parent: str = Query(default="root", max_length=128), prefix: str = Query(default="My Drive", max_length=300)):
+        if not hub.drive.connected():
+            raise HTTPException(400, "Connect Google Drive first.")
+        try:
+            folders = await asyncio.to_thread(hub.drive.list_folders, parent, prefix)
+        except DriveError as exc:
+            raise HTTPException(400, str(exc))
+        selected = list(hub.sources.specs["gdrive"].include) if "gdrive" in hub.sources.specs else []
+        return {"folders": folders, "selected": selected}
+
+    class GoogleFoldersBody(BaseModel):
+        folders: list[str] = Field(min_length=1, max_length=50)
+
+    @app.post("/api/google/folders", dependencies=W)
+    async def google_set_folders(body: GoogleFoldersBody):
+        if not hub.drive.connected():
+            raise HTTPException(400, "Connect Google Drive first.")
+        try:
+            res = await asyncio.to_thread(hub.set_google_folders, body.folders)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        asyncio.create_task(hub.sync_soon("gdrive"))
+        return res
 
     # -- briefing packs (K8) -------------------------------------------------------------------------
     @app.get("/api/briefing")

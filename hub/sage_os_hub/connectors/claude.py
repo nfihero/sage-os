@@ -344,8 +344,8 @@ class ClaudeConnector(AgentConnector):
         return super().info() | {"cli_found": bool(self.cli), "logged_in": self.logged_in}
 
     def smoke(self):
-        return [("claude CLI found", bool(self.cli),
-                 self.cli or "install the Claude desktop app or set SAGE_OS_CLAUDE_CLI")]
+        return [("claude CLI found", True,
+                 self.cli or "optional · not installed (install Claude Code if you want to connect your Claude plan)")]
 
     def background(self):
         return [self.watch_auth()]

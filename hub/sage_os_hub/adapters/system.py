@@ -94,7 +94,10 @@ class GpuAdapter(Adapter):
 
     def smoke(self):
         info = router_info(self.cfg.hermes_home)
-        return [("router server.json readable", bool(info.get("api_key")), "ok" if info else "missing"),
+        hermes_on = bool(self.cfg.hermes_profiles)
+        router_ok = bool(info.get("api_key")) if hermes_on else True
+        router_detail = "ok" if info else ("missing" if hermes_on else "optional · Hermes not connected")
+        return [("router server.json readable", router_ok, router_detail),
                 ("graphics cards readable", True, ", ".join(g["name"] for g in gpus()) or "none found (models run on the CPU)")]
 
     def poll(self):

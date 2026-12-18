@@ -253,6 +253,28 @@ class GoogleDrive:
             fid = hit["id"]
         return fid
 
+    def list_folders(self, parent: str = "root", prefix: str = "My Drive") -> list[dict]:
+        """List non-trashed subfolders directly under `parent` (read-only) for the Drive folder picker."""
+        pid = parent if parent == "root" or re.fullmatch(r"[A-Za-z0-9_-]{8,128}", parent) else "root"
+        out: list[dict] = []
+        token = None
+        for _ in range(5):
+            page = self._get("/files", {
+                "q": f"'{pid}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+                "pageSize": 200,
+                "orderBy": "name",
+                "fields": "nextPageToken, files(id,name)",
+                **({"pageToken": token} if token else {}),
+            })
+            for f in page.get("files", []):
+                name = str(f.get("name") or "").replace("/", " ").strip()
+                if name:
+                    out.append({"id": f["id"], "name": name, "path": f"{prefix}/{name}"})
+            token = page.get("nextPageToken")
+            if not token:
+                break
+        return out
+
     def walk(self, folder: str, prefix: str = "") -> list[dict]:
         """Every file under a Drive folder (by id), depth first: {id, rel, mimeType, size, mtime}. Google
         Docs/Sheets/Slides get the stub extension (.gdoc...) so they're exported like Drive for desktop stubs."""

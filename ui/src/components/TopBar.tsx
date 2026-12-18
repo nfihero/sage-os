@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { HubState } from "../useHub";
-import type { Guard } from "../types";
+import type { Guard, Smoke } from "../types";
 import { THEMES, osReducedMotion, type Motion, type Theme } from "../theme";
 import { useNow } from "../util";
 import { SafetyChip } from "./Safety";
@@ -71,9 +71,7 @@ export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, on
           BOOKSHELF <span className="font-dot text-[15px] leading-none">{vault?.count ?? "–"}</span>
         </button>
         <span className={`chip ${inboxCount ? "amber pulse-amber" : "mute"}`} title="Things waiting for your OK">INBOX <span className="font-dot text-[15px] leading-none">{inboxCount}</span></span>
-        {failed.length > 0 && (
-          <span className="chip red" title={failed.map((f) => `${f.adapter}: ${f.check} — ${f.detail}`).join("\n")}>⚠ {failed.length} smoke</span>
-        )}
+        {failed.length > 0 && <SmokeChip failed={failed} />}
         {unseen.length > 0 && <SafetyChip safety={hub.panels.safety ?? []} unseen={unseen} onClick={onSafety} />}
         {game && game.busy && (
           <button className="chip amber" onClick={onModels} title={`${game.tip}. Click for game mode settings.`} data-testid="gamemode-chip">
@@ -160,6 +158,45 @@ function Settings({ theme, game, onModels, onConnect, onUsage, onSafety }: {
           <button role="menuitem" className={row} onClick={() => { setOpen(false); onSafety(); }}>
             <span className="copy flex-1">Safety log <span className="block text-[11px] text-mute">what was checked or blocked</span></span>
           </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Clickable health warning popover (D54): never a dead badge that only works on hover. */
+function SmokeChip({ failed }: { failed: Smoke[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("mousedown", away); window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <button className="chip red" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="smoke-chip"
+        title="Click to see what needs attention">
+        ⚠ {failed.length} {failed.length === 1 ? "check" : "checks"}
+      </button>
+      {open && (
+        <div role="dialog" aria-label="Health check warnings"
+          className="border border-red/50 bg-void/95 p-3 shadow-[0_8px_30px_rgba(0,0,0,.7)] backdrop-blur"
+          style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", width: 320, zIndex: 60 }}>
+          <div className="mb-2 flex items-center gap-2">
+            <span className="display text-[11.5px] tracking-[.16em] text-red">NEEDS ATTENTION</span>
+            <button className="ml-auto text-mute hover:text-cyan" onClick={() => setOpen(false)} aria-label="close">✕</button>
+          </div>
+          <div className="flex flex-col gap-2">
+            {failed.map((f, i) => (
+              <div key={i} className="border-l-2 border-red/50 pl-2 text-[12px]">
+                <div className="copy text-ink">{f.check} <span className="text-[11px] text-mute">({f.adapter})</span></div>
+                <div className="copy text-[11.5px] text-mute">{f.detail}</div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

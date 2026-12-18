@@ -245,7 +245,8 @@ export default function App() {
       {usage && <UsageScreen onClose={() => setUsage(false)} onConnect={() => { setUsage(false); setConnect("any"); }} />}
       {models && <Models panel={panels.engine} game={panels.gamemode} onClose={() => setModels(false)} onConnect={() => setConnect("any")} onStartChat={startLocalChat} />}
       {agentsOpen && <Agents panel={panels.agents_trust} librarian={panels.librarian} onClose={() => setAgentsOpen(false)} />}
-      <Guide open={booting ? null : guide} panels={panels} onClose={() => setGuide(null)} onBookshelf={() => setShelf(true)} />
+      <Guide open={booting ? null : guide} panels={panels} onClose={() => setGuide(null)} onBookshelf={() => setShelf(true)}
+        onModels={() => setModels(true)} onConnect={(s) => setConnect(s ?? "any")} onStartLocal={startLocalChat} />
       {openTask && <TaskDrawer id={openTask} onClose={() => setOpenTask(null)} onOpen={setOpenTask} />}
     </>
   );
