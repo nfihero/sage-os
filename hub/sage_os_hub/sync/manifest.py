@@ -29,6 +29,9 @@ TABLES: dict[str, dict[str, str]] = {
         "panels": LOCAL,                # latest panel snapshots (GPU, board, health)
         "peers": LOCAL,                 # this device's paired devices; each keeps its own list (P1, D45)
         "briefs": LOCAL,                # Quick Brief document summaries on this device (D51); saved notes sync via Library
+        "agent_swarms": LOCAL,          # Personal agents & task swarm definitions on this device (D55)
+        "swarm_runs": LOCAL,            # Per-agent execution logs & outputs for swarm runs (D55)
+        "job_applications": LOCAL,      # Internship/job application packets & tracker status (D55); approved notes sync via Library
     },
     "bookshelf.db": {                   # proposals, the user's decisions and the undo journal (D11, D24)
         "proposals": SYNCED,

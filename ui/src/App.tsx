@@ -23,6 +23,7 @@ import UsageScreen from "./components/UsageScreen";
 import Report from "./components/Report";
 import Devices from "./components/Devices";
 import QuickBriefModal, { type BriefOpenTarget } from "./components/QuickBrief";
+import SwarmsModal from "./components/Swarms";
 import { AgentPanel, DigestStrip, LibrarySearch, RecentNotes, SystemsStrip, askLocal, type AgentKey } from "./components/Home";
 
 type Tab = "home" | "agent" | "inbox" | "systems";
@@ -59,6 +60,7 @@ export default function App() {
   const [shelfAt, setShelfAt] = useState<{ ref?: string; source?: { source: string; path: string } } | null>(null);
   const [shelf, setShelf] = useState(false);
   const [briefOpen, setBriefOpen] = useState<BriefOpenTarget | null>(null);       // D51: Quick Brief summarizer
+  const [swarmsOpen, setSwarmsOpen] = useState(false);                             // D55: Personal Agents & Task Swarms Studio
   const [hasCloud, setHasCloud] = useState(false);                                // D51: show $ USAGE only if cloud AI connected
   const [models, setModels] = useState(false);
   const [connect, setConnect] = useState<ConnectSection | "any" | null>(null);   // D40: connect guides
@@ -75,7 +77,7 @@ export default function App() {
   useEffect(() => {
     if (shot === "connect") setConnect("any"); else if (shot === "usage") setUsage(true); else if (shot === "devices") setDevices(true);
     else if (shot === "report") setReporting(true); else if (shot === "bookshelf") setShelf(true); else if (shot === "models") setModels(true);
-    else if (shot === "brief") setBriefOpen({});
+    else if (shot === "brief") setBriefOpen({}); else if (shot === "swarms") setSwarmsOpen(true);
     else if (shot === "picker") setTimeout(() => setPickAsk(true), 1500);         // the AI picker, once the chat has loaded
   }, []);
   const { panels } = hub;
@@ -177,8 +179,8 @@ export default function App() {
       <div className="relative z-10 flex h-full flex-col">
         <TopBar hub={hub} inboxCount={cards} compact={phone} unseen={safety.unseen} showUsage={hasCloud} onSafety={safety.toggle} theme={theme}
           onLogo={() => setBoot((b) => b + 1)} onBookshelf={() => setShelf(true)} onBrief={() => setBriefOpen({})}
-          onGuide={() => setGuide("why")} onModels={() => setModels(true)} onConnect={() => setConnect("any")}
-          onUsage={() => setUsage(true)} onReport={() => setReporting(true)} />
+          onSwarms={() => setSwarmsOpen(true)} onGuide={() => setGuide("why")} onModels={() => setModels(true)}
+          onConnect={() => setConnect("any")} onUsage={() => setUsage(true)} onReport={() => setReporting(true)} />
         {phone ? (
           <>
             <main className="flex min-h-0 flex-1 flex-col gap-2 p-2">
@@ -202,6 +204,7 @@ export default function App() {
             <div className="flex items-end px-4 pt-2" role="tablist" aria-label="Views">
               <button role="tab" aria-selected={view === "home"} className={`htab !ml-0 [clip-path:polygon(0_0,100%_0,calc(100%-14px)_100%,0_100%)] ${view === "home" ? "on" : ""}`} onClick={() => setView("home")}>Home</button>
               <button className="htab" onClick={() => setBriefOpen({})}>Summarize</button>
+              <button className="htab" onClick={() => setSwarmsOpen(true)}>Agents</button>
               <button className="htab" onClick={() => { setShelfAt(null); setShelf(true); }}>Bookshelf</button>
               {hermesRan && <button role="tab" aria-selected={view === "systems"} data-tour="systems-tab" className={`htab ${view === "systems" ? "on" : ""}`} onClick={() => setView("systems")}>Systems</button>}
             </div>
@@ -238,6 +241,8 @@ export default function App() {
       {briefOpen && <QuickBriefModal panels={panels} initial={briefOpen} onClose={() => setBriefOpen(null)} onOpenNote={openNote}
         onAskDoc={ask} onModels={() => { setBriefOpen(null); setModels(true); }}
         onDeepDigest={(d) => { setBriefOpen(null); openSource(d); }} />}
+      {swarmsOpen && <SwarmsModal panels={panels} onClose={() => setSwarmsOpen(false)}
+        onModels={() => { setSwarmsOpen(false); setModels(true); }} onOpenNote={openNote} />}
       {connect && <Connect focus={connect === "any" ? null : connect} onClose={() => { setConnect(null); setAisVersion((v) => v + 1); }}
         onModels={() => { setConnect(null); setModels(true); }} onUsage={() => { setConnect(null); setUsage(true); }} />}
       {reporting && <Report onClose={() => setReporting(false)} />}

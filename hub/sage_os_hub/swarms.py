@@ -1,0 +1,945 @@
+"""Personal Agents & Task Swarms Studio (DECISIONS D55).
+
+Lets users create, customize, and run personal agents or structured multi-agent swarms
+(Lead -> Specialists -> Reviewer -> Inbox) against their private Bookshelf & Sources.
+
+Key design guarantees:
+  * Local-first & laptop-safe: runs specialists sequentially on local models (so an 8 GB MacBook
+    never runs out of memory) and never silently falls back to cloud APIs.
+  * Approval-gated (I1): nothing is written to the Bookshelf or submitted externally without
+    explicit user approval in the Inbox.
+  * Flagship template: 2027 Internship Scout & Applier (Fortune 500 + public ATS feeds) — reads
+    the user's resume & transcript, finds matching open roles, drafts filled-out application
+    packets in the Inbox, and files approved packets into an Applications Tracker with exact undo.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .connectors.chat import ThinkFilter
+from .knowledge.proposals import ProposalError, SensitiveContent
+from .sync import new_id
+
+log = logging.getLogger("sage_os.swarms")
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$", re.I)
+
+# Curated public ATS boards (Greenhouse / Lever / Ashby) for major Fortune 500 & finance/tech employers.
+# Users can add or edit boards per run, or paste job postings directly for offline/Workday roles.
+DEFAULT_ATS_BOARDS: list[dict[str, str]] = [
+    {"ats": "greenhouse", "slug": "stripe", "company": "Stripe"},
+    {"ats": "greenhouse", "slug": "coinbase", "company": "Coinbase"},
+    {"ats": "greenhouse", "slug": "robinhood", "company": "Robinhood"},
+    {"ats": "greenhouse", "slug": "airbnb", "company": "Airbnb"},
+    {"ats": "greenhouse", "slug": "databricks", "company": "Databricks"},
+    {"ats": "greenhouse", "slug": "cloudflare", "company": "Cloudflare"},
+    {"ats": "greenhouse", "slug": "doordashusa", "company": "DoorDash"},
+    {"ats": "greenhouse", "slug": "brex", "company": "Brex"},
+    {"ats": "greenhouse", "slug": "figma", "company": "Figma"},
+    {"ats": "lever", "slug": "palantir", "company": "Palantir"},
+    {"ats": "ashby", "slug": "ramp", "company": "Ramp"},
+]
+
+BUILTIN_SWARMS: list[dict[str, Any]] = [
+    {
+        "id": "tpl_internship_2027",
+        "name": "2027 Internship Scout & Applier",
+        "description": "Reads your resume & transcript, scouts open 2027 summer internships (Fortune 500 & public ATS boards), drafts filled-out applications into your Inbox for approval, and tracks every application.",
+        "template": "internship_scout",
+        "config": {
+            "keywords": "2027, summer, intern, finance, analyst, investment, corporate",
+            "max_apps": 3,
+            "boards": [f"{b['ats']}:{b['slug']}" for b in DEFAULT_ATS_BOARDS[:8]],
+        },
+        "agents": [
+            {
+                "id": "profile",
+                "name": "Candidate Profile",
+                "role": "Reads your resume, transcript, and notes to extract GPA, graduation year, coursework, skills, and target tracks.",
+                "prompt": "Extract a clean, factual applicant profile from the user's resume, transcript, and Bookshelf excerpts. Never invent credentials or numbers.",
+            },
+            {
+                "id": "scout",
+                "name": "Role Scout",
+                "role": "Scans public company career boards & pasted postings for 2027 summer internships you qualify for and ranks fit.",
+                "prompt": "Evaluate the discovered open roles against the candidate's profile and select the strongest qualifying 2027 summer internships with concise fit reasons.",
+            },
+            {
+                "id": "drafter",
+                "name": "Application Drafter",
+                "role": "Fills out application fields and writes a tailored cover letter for each role, sending an approval card to your Inbox.",
+                "prompt": "Draft an accurate, concise filled-out application packet (form fields + tailored cover letter + why-this-company answer) grounded strictly in the candidate's real resume and transcript.",
+            },
+        ],
+    },
+    {
+        "id": "tpl_filing_deepdive",
+        "name": "Financial Filing Deep-Dive",
+        "description": "Three-agent finance swarm: extracts key figures, computes ratios & trends, and flags risks into one cited Bookshelf note.",
+        "template": "research_swarm",
+        "config": {"folder": "Research"},
+        "agents": [
+            {
+                "id": "extractor",
+                "name": "Numbers Extractor",
+                "role": "Pulls revenue, margins, cash flow, debt, guidance, and dates with citations.",
+                "prompt": "Extract the key quantitative metrics, period-over-period changes, and exact dates from the provided documents. Cite source names.",
+            },
+            {
+                "id": "analyst",
+                "name": "Ratio & Driver Analyst",
+                "role": "Interprets valuation drivers, margin trends, capital allocation, and comps.",
+                "prompt": "Analyze the extracted metrics to explain business drivers, margin inflection points, cash conversion, and balance sheet strength.",
+            },
+            {
+                "id": "reviewer",
+                "name": "Risk & Red-Flag Reviewer",
+                "role": "Audits claims, highlights risks/omissions, and synthesizes a clean markdown brief.",
+                "prompt": "Audit the prior analysis for unsupported claims, add key risks and red flags, and produce a clear, well-structured final markdown brief ready for the Bookshelf.",
+            },
+        ],
+    },
+    {
+        "id": "tpl_exam_prep",
+        "name": "Exam Prep & Study Swarm",
+        "description": "Maps core concepts from your lecture slides/notes, then writes formulas and practice exam questions into your Inbox.",
+        "template": "research_swarm",
+        "config": {"folder": "Study"},
+        "agents": [
+            {
+                "id": "mapper",
+                "name": "Concept Mapper",
+                "role": "Identifies core topics, definitions, and frameworks across your class materials.",
+                "prompt": "Map the main concepts, definitions, and frameworks from the user's documents and notes into a clear hierarchy.",
+            },
+            {
+                "id": "quizzer",
+                "name": "Practice Question Writer",
+                "role": "Builds formulas, worked examples, and practice questions with an answer key.",
+                "prompt": "Using the concept map and source excerpts, write a concise study guide with exact formulas and 6–8 practice questions with an answer key.",
+            },
+        ],
+    },
+]
+
+
+def _strip_think(raw: str) -> tuple[str, str]:
+    """Separate <think>/<thought> blocks from final content. -> (clean_text, thought_text)"""
+    tf = ThinkFilter()
+    shown = tf.feed(raw or "") + tf.flush()
+    return shown.strip(), tf.thought.strip()
+
+
+def _extract_json(text: str) -> dict | list | None:
+    """Best-effort JSON extraction from an LLM reply (handles fenced code blocks)."""
+    s = (text or "").strip()
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", s, re.I)
+    if m:
+        s = m.group(1).strip()
+    for start_ch, end_ch in (("{", "}"), ("[", "]")):
+        i, j = s.find(start_ch), s.rfind(end_ch)
+        if i >= 0 and j > i:
+            try:
+                return json.loads(s[i : j + 1])
+            except ValueError:
+                pass
+    return None
+
+
+def parse_board_spec(raw: str) -> tuple[str, str] | None:
+    """Parse 'greenhouse:stripe' or a Greenhouse/Lever/Ashby board URL into (ats, slug). SSRF-safe."""
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if ":" in s and not s.startswith("http"):
+        ats, slug = s.split(":", 1)
+        ats, slug = ats.strip().lower(), slug.strip().lower()
+        if ats in ("greenhouse", "lever", "ashby") and SLUG_RE.fullmatch(slug):
+            return ats, slug
+        return None
+    m = re.search(r"greenhouse\.io/(?:embed/job_board\?for=)?([a-z0-9_-]+)", s, re.I)
+    if m and SLUG_RE.fullmatch(m.group(1)):
+        return "greenhouse", m.group(1).lower()
+    m = re.search(r"jobs\.lever\.co/([a-z0-9_-]+)", s, re.I)
+    if m and SLUG_RE.fullmatch(m.group(1)):
+        return "lever", m.group(1).lower()
+    m = re.search(r"jobs\.ashbyhq\.com/([a-z0-9_-]+)", s, re.I)
+    if m and SLUG_RE.fullmatch(m.group(1)):
+        return "ashby", m.group(1).lower()
+    if SLUG_RE.fullmatch(s):
+        return "greenhouse", s.lower()
+    return None
+
+
+def _html_to_text(s: str) -> str:
+    txt = re.sub(r"<[^>]+>", " ", s or "")
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def fetch_ats_jobs(boards: list[str], keywords: list[str], limit: int = 30) -> list[dict]:
+    """Fetch open roles from allowlisted public Greenhouse/Lever/Ashby JSON APIs.
+    Strictly read-only, public JSON endpoints only (no scraping, no CAPTCHA interaction)."""
+    parsed: list[tuple[str, str]] = []
+    seen_boards: set[tuple[str, str]] = set()
+    for b in boards[:16]:
+        p = parse_board_spec(b)
+        if p and p not in seen_boards:
+            seen_boards.add(p)
+            parsed.append(p)
+    kw_low = [k.strip().lower() for k in keywords if k.strip()]
+    jobs: list[dict] = []
+    with httpx.Client(timeout=httpx.Timeout(8.0, read=12.0), headers={"User-Agent": "SageOS/0.39"}) as client:
+        for ats, slug in parsed:
+            try:
+                if ats == "greenhouse":
+                    r = client.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", params={"content": "true"})
+                    if r.status_code != 200:
+                        continue
+                    for j in (r.json().get("jobs") or []):
+                        title = str(j.get("title") or "").strip()
+                        loc = str((j.get("location") or {}).get("name") or "")
+                        url = str(j.get("absolute_url") or "")
+                        desc = _html_to_text(str(j.get("content") or ""))[:1400]
+                        if title and url:
+                            jobs.append({"company": slug.replace("-", " ").title(), "role": title, "location": loc,
+                                         "url": url, "source": f"greenhouse:{slug}", "description": desc})
+                elif ats == "lever":
+                    r = client.get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"})
+                    if r.status_code != 200:
+                        continue
+                    for j in (r.json() if isinstance(r.json(), list) else []):
+                        title = str(j.get("text") or "").strip()
+                        loc = str((j.get("categories") or {}).get("location") or "")
+                        url = str(j.get("hostedUrl") or "")
+                        desc = _html_to_text(str(j.get("descriptionPlain") or j.get("description") or ""))[:1400]
+                        if title and url:
+                            jobs.append({"company": slug.replace("-", " ").title(), "role": title, "location": loc,
+                                         "url": url, "source": f"lever:{slug}", "description": desc})
+                elif ats == "ashby":
+                    r = client.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
+                    if r.status_code != 200:
+                        continue
+                    for j in (r.json().get("jobs") or []):
+                        title = str(j.get("title") or "").strip()
+                        loc = str(j.get("location") or "")
+                        url = str(j.get("jobUrl") or "")
+                        desc = _html_to_text(str(j.get("descriptionPlain") or j.get("descriptionHtml") or ""))[:1400]
+                        if title and url:
+                            jobs.append({"company": slug.replace("-", " ").title(), "role": title, "location": loc,
+                                         "url": url, "source": f"ashby:{slug}", "description": desc})
+            except Exception:  # noqa: BLE001 -- offline or unreachable board never breaks the run
+                continue
+
+    def _score(job: dict) -> int:
+        hay = f"{job['role']} {job['company']} {job['location']} {job['description'][:400]}".lower()
+        title_l = job["role"].lower()
+        score = 0
+        if "intern" in title_l or "summer" in title_l or "campus" in title_l:
+            score += 6
+        if "2027" in hay:
+            score += 5
+        for kw in kw_low:
+            if kw in title_l:
+                score += 3
+            elif kw in hay:
+                score += 1
+        return score
+
+    scored = sorted(jobs, key=_score, reverse=True)
+    # Prefer jobs with positive keyword/intern signal; fall back to top results if user left keywords blank.
+    filtered = [j for j in scored if _score(j) > 0] if kw_low else scored
+    return (filtered or scored)[:limit]
+
+
+def parse_manual_jobs(raw: str) -> list[dict]:
+    """Parse user-pasted job postings (one per line or block: 'Company | Role | URL | Notes')."""
+    out: list[dict] = []
+    for line in (raw or "").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        parts = [p.strip() for p in s.split("|")]
+        if len(parts) >= 2:
+            company = parts[0]
+            role = parts[1]
+            url = parts[2] if len(parts) >= 3 else ""
+            desc = parts[3] if len(parts) >= 4 else f"{company} — {role}"
+        else:
+            company = "Target Company"
+            role = s[:120]
+            url = s if s.startswith(("http://", "https://")) else ""
+            desc = s
+        out.append({"company": company, "role": role, "location": "", "url": url,
+                    "source": "pasted", "description": desc[:1400]})
+    return out[:20]
+
+
+class SwarmEngine:
+    """Manages Personal Agents, Task Swarms, run history, and Job Application Inbox approvals."""
+
+    def __init__(self, db: sqlite3.Connection, lock: threading.RLock, hub):
+        self.db = db
+        self.lock = lock
+        self.hub = hub
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._init_schema()
+        self._seed_builtins()
+
+    def _init_schema(self) -> None:
+        with self.lock:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS agent_swarms (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    template TEXT NOT NULL DEFAULT 'custom',
+                    config_json TEXT NOT NULL DEFAULT '{}',
+                    agents_json TEXT NOT NULL DEFAULT '[]',
+                    created REAL NOT NULL,
+                    updated REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS swarm_runs (
+                    id TEXT PRIMARY KEY,
+                    swarm_id TEXT NOT NULL,
+                    swarm_name TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    input_json TEXT NOT NULL DEFAULT '{}',
+                    steps_json TEXT NOT NULL DEFAULT '[]',
+                    results_json TEXT NOT NULL DEFAULT '{}',
+                    error TEXT,
+                    created REAL NOT NULL,
+                    updated REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS job_applications (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    company TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    location TEXT NOT NULL DEFAULT '',
+                    url TEXT NOT NULL DEFAULT '',
+                    fit_score INTEGER NOT NULL DEFAULT 0,
+                    fit_reason TEXT NOT NULL DEFAULT '',
+                    fields_json TEXT NOT NULL DEFAULT '{}',
+                    cover_letter TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending_approval',
+                    note_uid TEXT,
+                    batch_id TEXT,
+                    created REAL NOT NULL,
+                    updated REAL NOT NULL
+                );
+            """)
+            self.db.commit()
+
+    def _seed_builtins(self) -> None:
+        now = time.time()
+        with self.lock:
+            for tpl in BUILTIN_SWARMS:
+                row = self.db.execute("SELECT id FROM agent_swarms WHERE id=?", (tpl["id"],)).fetchone()
+                if not row:
+                    self.db.execute(
+                        "INSERT INTO agent_swarms(id, name, description, template, config_json, agents_json, created, updated) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
+                        (tpl["id"], tpl["name"], tpl["description"], tpl["template"],
+                         json.dumps(tpl["config"]), json.dumps(tpl["agents"]), now, now),
+                    )
+            self.db.commit()
+
+    def close(self) -> None:
+        pass
+
+    # -- CRUD: swarms, runs, applications -----------------------------------------------------------------
+    _SWARM_COLS = "id, name, description, template, config_json, agents_json, created, updated"
+    _RUN_COLS = "id, swarm_id, swarm_name, provider, model, status, input_json, steps_json, results_json, error, created, updated"
+    _APP_COLS = "id, run_id, company, role, location, url, fit_score, fit_reason, fields_json, cover_letter, status, note_uid, batch_id, created, updated"
+
+    def _row_swarm(self, r) -> dict:
+        return {
+            "id": r[0], "name": r[1], "description": r[2], "template": r[3],
+            "config": json.loads(r[4] or "{}"),
+            "agents": json.loads(r[5] or "[]"),
+            "builtin": str(r[0]).startswith("tpl_"),
+            "created": r[6], "updated": r[7],
+        }
+
+    def _row_run(self, r) -> dict:
+        return {
+            "id": r[0], "swarm_id": r[1], "swarm_name": r[2],
+            "provider": r[3], "model": r[4], "status": r[5],
+            "input": json.loads(r[6] or "{}"),
+            "steps": json.loads(r[7] or "[]"),
+            "results": json.loads(r[8] or "{}"),
+            "error": r[9], "created": r[10], "updated": r[11],
+        }
+
+    def _row_app(self, r) -> dict:
+        return {
+            "id": r[0], "run_id": r[1], "company": r[2], "role": r[3],
+            "location": r[4], "url": r[5], "fit_score": r[6],
+            "fit_reason": r[7], "fields": json.loads(r[8] or "{}"),
+            "cover_letter": r[9], "status": r[10],
+            "note_uid": r[11], "batch_id": r[12],
+            "created": r[13], "updated": r[14],
+        }
+
+    def list_swarms(self) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute(f"SELECT {self._SWARM_COLS} FROM agent_swarms ORDER BY created ASC").fetchall()
+        return [self._row_swarm(r) for r in rows]
+
+    def get_swarm(self, sid: str) -> dict:
+        with self.lock:
+            r = self.db.execute(f"SELECT {self._SWARM_COLS} FROM agent_swarms WHERE id=?", (sid,)).fetchone()
+        if not r:
+            raise KeyError(sid)
+        return self._row_swarm(r)
+
+    def create_swarm(self, name: str, description: str, template: str, agents: list[dict], config: dict | None = None) -> dict:
+        name = (name or "").strip()[:120]
+        if not name:
+            raise ValueError("Give your agent or swarm a name.")
+        cleaned_agents = []
+        for idx, a in enumerate(agents[:8]):
+            aname = str(a.get("name") or f"Agent {idx + 1}").strip()[:80]
+            arole = str(a.get("role") or "").strip()[:240]
+            aprompt = str(a.get("prompt") or "").strip()[:2000]
+            if not aprompt:
+                raise ValueError(f"Agent '{aname}' needs instructions.")
+            cleaned_agents.append({"id": str(a.get("id") or f"ag_{idx + 1}")[:40], "name": aname, "role": arole, "prompt": aprompt})
+        if not cleaned_agents:
+            raise ValueError("Add at least one agent to this swarm.")
+        tpl = template if template in ("internship_scout", "research_swarm", "custom") else "custom"
+        sid, now = new_id("sw_"), time.time()
+        with self.lock:
+            self.db.execute(
+                "INSERT INTO agent_swarms(id, name, description, template, config_json, agents_json, created, updated) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (sid, name, (description or "").strip()[:400], tpl, json.dumps(config or {}), json.dumps(cleaned_agents), now, now),
+            )
+            self.db.commit()
+        self.publish()
+        return self.get_swarm(sid)
+
+    def delete_swarm(self, sid: str) -> None:
+        if sid.startswith("tpl_"):
+            raise ValueError("Built-in starter templates can't be deleted.")
+        with self.lock:
+            self.db.execute("DELETE FROM agent_swarms WHERE id=?", (sid,))
+            self.db.commit()
+        self.publish()
+
+    def list_runs(self, limit: int = 25) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute(f"SELECT {self._RUN_COLS} FROM swarm_runs ORDER BY created DESC LIMIT ?", (limit,)).fetchall()
+        return [self._row_run(r) for r in rows]
+
+    def get_run(self, rid: str) -> dict:
+        with self.lock:
+            r = self.db.execute(f"SELECT {self._RUN_COLS} FROM swarm_runs WHERE id=?", (rid,)).fetchone()
+        if not r:
+            raise KeyError(rid)
+        return self._row_run(r)
+
+    def list_applications(self, limit: int = 100) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute(f"SELECT {self._APP_COLS} FROM job_applications ORDER BY created DESC LIMIT ?", (limit,)).fetchall()
+        return [self._row_app(r) for r in rows]
+
+    def get_application(self, aid: str) -> dict:
+        with self.lock:
+            r = self.db.execute(f"SELECT {self._APP_COLS} FROM job_applications WHERE id=?", (aid,)).fetchone()
+        if not r:
+            raise KeyError(aid)
+        return self._row_app(r)
+
+    def update_application_status(self, aid: str, status: str) -> dict:
+        if status not in ("pending_approval", "approved", "submitted", "confirmed", "rejected"):
+            raise ValueError("invalid application status")
+        with self.lock:
+            cur = self.db.execute("UPDATE job_applications SET status=?, updated=? WHERE id=?", (status, time.time(), aid)).rowcount
+            self.db.commit()
+        if not cur:
+            raise KeyError(aid)
+        if status != "pending_approval":
+            self.hub.inbox.drop(f"app:{aid}")
+        self.publish()
+        return self.get_application(aid)
+
+    def snapshot(self) -> dict:
+        return {
+            "swarms": self.list_swarms(),
+            "runs": self.list_runs(20),
+            "applications": self.list_applications(60),
+            "default_boards": DEFAULT_ATS_BOARDS,
+        }
+
+    def publish(self) -> None:
+        if hasattr(self.hub, "panel"):
+            self.hub.panel("swarms", self.snapshot())
+
+    # -- Inbox integration for pending Job Application packets -------------------------------------------
+    def sync_inbox(self) -> None:
+        """Register any pending_approval application packets into the Inbox (called on startup & after draft)."""
+        for app_row in self.list_applications(100):
+            if app_row["status"] == "pending_approval":
+                self._register_app_inbox(app_row)
+
+    def _register_app_inbox(self, app_row: dict) -> None:
+        aid = app_row["id"]
+        key = f"app:{aid}"
+        detail = (
+            f"{app_row['company']} — {app_row['role']}"
+            + (f" ({app_row['location']})" if app_row["location"] else "")
+            + f"\nFit: {app_row['fit_score']}/100 · {app_row['fit_reason']}"
+        )
+
+        async def _resolve(choice: str, note: str) -> None:
+            if choice == "approve":
+                await asyncio.to_thread(self._approve_application, aid, note)
+            else:
+                await asyncio.to_thread(self.update_application_status, aid, "rejected")
+
+        self.hub.inbox.add(
+            key=key,
+            source="swarm",
+            title=f"Application ready: {app_row['company']} — {app_row['role']}",
+            detail=detail,
+            choices=["approve", "reject"],
+            resolver=_resolve,
+            context={
+                "kind": "application",
+                "application_id": aid,
+                "company": app_row["company"],
+                "role": app_row["role"],
+                "location": app_row["location"],
+                "url": app_row["url"],
+                "fit_score": app_row["fit_score"],
+                "fit_reason": app_row["fit_reason"],
+                "fields": app_row["fields"],
+                "cover_letter": app_row["cover_letter"],
+            },
+            created=app_row["created"],
+        )
+
+    def _approve_application(self, aid: str, user_note: str = "") -> dict:
+        """File an approved application packet to Bookshelf (`Applications/`) via the single journaled writer."""
+        app_row = self.get_application(aid)
+        fields_md = "\n".join(f"- **{k}:** {v}" for k, v in (app_row["fields"] or {}).items() if str(v).strip())
+        body_lines = [
+            f"# {app_row['company']} — {app_row['role']}",
+            "",
+            f"- **Status:** Approved — ready to submit",
+            f"- **Fit Score:** {app_row['fit_score']}/100 — {app_row['fit_reason']}",
+        ]
+        if app_row["location"]:
+            body_lines.append(f"- **Location:** {app_row['location']}")
+        if app_row["url"]:
+            body_lines.append(f"- **Apply Link:** {app_row['url']}")
+        if user_note.strip():
+            body_lines.append(f"- **Your Note:** {user_note.strip()}")
+        body_lines += [
+            "",
+            "## Filled-Out Application Fields",
+            fields_md or "_No structured fields extracted yet._",
+            "",
+            "## Tailored Cover Letter / Statement",
+            app_row["cover_letter"] or "_Not drafted._",
+            "",
+        ]
+        note_title = f"{app_row['company']} — {app_row['role']}"[:120]
+        change = {
+            "op": "create",
+            "folder": "Applications",
+            "title": note_title,
+            "type": "application",
+            "tags": ["application", "internship-2027", "swarm"],
+            "source": app_row["url"] or f"swarm:{app_row['run_id']}",
+            "body": "\n".join(body_lines),
+        }
+        try:
+            prop = self.hub.writer.propose("swarm:internship_2027", f"Application packet: {note_title}", [change])
+            batch = self.hub.writer.approve(prop["id"], note="Approved application packet from Inbox")
+            uid = prop["changes"][0]["uid"]
+            batch_id = batch["id"]
+        except (SensitiveContent, ProposalError) as exc:
+            log.warning("application %s vault filing skipped: %s", aid, exc)
+            uid, batch_id = None, None
+        with self.lock:
+            self.db.execute(
+                "UPDATE job_applications SET status='approved', note_uid=?, batch_id=?, updated=? WHERE id=?",
+                (uid, batch_id, time.time(), aid),
+            )
+            self.db.commit()
+        if uid:
+            self.hub.refresh_vault()
+        self.hub.event("knowledge", "swarms", "application.approved", {"id": aid, "company": app_row["company"], "role": app_row["role"]})
+        self.publish()
+        return self.get_application(aid)
+
+    # -- Run execution ------------------------------------------------------------------------------------
+    def _update_run(self, rid: str, **cols) -> None:
+        cols["updated"] = time.time()
+        sets = ", ".join(f"{k}=?" for k in cols)
+        with self.lock:
+            self.db.execute(f"UPDATE swarm_runs SET {sets} WHERE id=?", (*cols.values(), rid))
+            self.db.commit()
+
+    def start_run(self, swarm_id: str, provider: str, model: str, run_input: dict | None = None) -> dict:
+        sw = self.get_swarm(swarm_id)
+        rid, now = new_id("sr_"), time.time()
+        steps = [
+            {"id": a["id"], "name": a["name"], "role": a["role"], "status": "queued", "thinking": "", "output": "", "started": None, "finished": None}
+            for a in sw["agents"]
+        ]
+        with self.lock:
+            self.db.execute(
+                "INSERT INTO swarm_runs(id, swarm_id, swarm_name, provider, model, status, input_json, steps_json, results_json, error, created, updated) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (rid, sw["id"], sw["name"], provider, model, "running",
+                 json.dumps(run_input or {}), json.dumps(steps), json.dumps({}), None, now, now),
+            )
+            self.db.commit()
+        self.publish()
+        loop = getattr(self.hub, "loop", None)
+        if loop and loop.is_running():
+            loop.call_soon_threadsafe(self._spawn, rid, sw, steps, run_input or {})
+        else:
+            try:
+                asyncio.get_running_loop()
+                self._spawn(rid, sw, steps, run_input or {})
+            except RuntimeError:
+                pass
+        return self.get_run(rid)
+
+    def _spawn(self, rid: str, sw: dict, steps: list[dict], run_input: dict) -> None:
+        task = asyncio.create_task(self._execute(rid, sw, steps, run_input))
+        self._tasks[rid] = task
+        task.add_done_callback(lambda _t: self._tasks.pop(rid, None))
+
+    def cancel_run(self, rid: str) -> dict:
+        t = self._tasks.pop(rid, None)
+        if t and not t.done():
+            t.cancel()
+        self._update_run(rid, status="cancelled")
+        self.publish()
+        return self.get_run(rid)
+
+    async def _complete(self, provider, model: str, system: str, user: str, max_tokens: int = 1600) -> tuple[str, str]:
+        """Single chat completion. -> (clean_text, thinking_text)"""
+        key = provider.key()
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": 0.25,
+            "max_tokens": max_tokens,
+        }
+        if provider.id == "engine":
+            body["repeat_penalty"] = 1.08
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30, read=600)) as c:
+            r = await c.post(
+                f"{provider.base_url.rstrip('/')}/chat/completions",
+                json=body,
+                headers={"Authorization": f"Bearer {key}"} if key else {},
+            )
+        if r.status_code >= 400:
+            raise RuntimeError(f"{provider.label}: HTTP {r.status_code}: {r.text[:300]}")
+        data = r.json()
+        msg = data["choices"][0]["message"]
+        raw = msg.get("content") or ""
+        reasoning = (msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+        clean, tagged_thought = _strip_think(raw)
+        thought = "\n".join(x for x in (reasoning, tagged_thought) if x).strip()
+        usage = data.get("usage") or {}
+        if usage and hasattr(self.hub, "usage"):
+            tin, tout = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+            if tin or tout:
+                try:
+                    self.hub.usage.record(chat=None, agent="swarm", provider=provider.id, model=model,
+                                          tokens_in=tin, tokens_out=tout, estimated=False)
+                except Exception:  # noqa: BLE001
+                    pass
+        return clean, thought
+
+    def _gather_materials(self, queries: list[str], max_chars: int = 12000) -> str:
+        """Read matching documents from Bookshelf notes and Sources (read-only)."""
+        chunks: list[str] = []
+        seen: set[str] = set()
+        total = 0
+        for q in queries:
+            if not q.strip():
+                continue
+            try:
+                for hit in self.hub.sources.search(q, limit=6):
+                    k = f"src:{hit['source']}/{hit['path']}"
+                    if k in seen:
+                        continue
+                    seen.add(k)
+                    doc = self.hub.sources.read(hit["source"], hit["path"], offset=0, chars=3500)
+                    txt = (doc.get("text") or "").strip()
+                    if txt:
+                        block = f"[Document: {hit['source']}/{hit['path']}]\n{txt}"
+                        chunks.append(block)
+                        total += len(block)
+                        if total >= max_chars:
+                            return "\n\n---\n\n".join(chunks)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                for hit in self.hub.index.search(q, limit=5):
+                    k = f"note:{hit['ref']}"
+                    if k in seen:
+                        continue
+                    seen.add(k)
+                    note = self.hub.vault.read(hit["ref"])
+                    txt = (note.body or "").strip()[:3000]
+                    if txt:
+                        block = f"[Note: {note.title}]\n{txt}"
+                        chunks.append(block)
+                        total += len(block)
+                        if total >= max_chars:
+                            return "\n\n---\n\n".join(chunks)
+            except Exception:  # noqa: BLE001
+                pass
+        return "\n\n---\n\n".join(chunks)
+
+    async def _ensure_engine_ready(self, provider_id: str) -> None:
+        if provider_id != "engine":
+            return
+        e = self.hub.engine
+        serving = e.serving if e else None
+        if not serving:
+            raise RuntimeError("Start a local model first in MODELS or pick one in Agents & Swarms.")
+        if not serving.get("ready"):
+            deadline = time.time() + 120
+            while time.time() < deadline:
+                if await asyncio.to_thread(e.check_ready):
+                    self.hub.panel("engine", e.status())
+                    return
+                await asyncio.sleep(0.5)
+            raise RuntimeError("Local model took too long to finish loading.")
+
+    async def _execute(self, rid: str, sw: dict, steps: list[dict], run_input: dict) -> None:
+        try:
+            run = await asyncio.to_thread(self.get_run, rid)
+            provider = self.hub.providers.get(run["provider"])
+            if provider is None:
+                raise RuntimeError(f"AI provider {run['provider']!r} isn't configured.")
+            await self._ensure_engine_ready(run["provider"])
+
+            if sw["template"] == "internship_scout":
+                results = await self._run_internship_swarm(rid, sw, steps, run_input, provider, run["model"])
+            else:
+                results = await self._run_research_swarm(rid, sw, steps, run_input, provider, run["model"])
+
+            await asyncio.to_thread(self._update_run, rid, status="done", steps_json=json.dumps(steps), results_json=json.dumps(results))
+            self.hub.event("knowledge", "swarms", "swarm.done", {"run": rid, "swarm": sw["name"]})
+            self.publish()
+        except asyncio.CancelledError:
+            await asyncio.to_thread(self._update_run, rid, status="cancelled", steps_json=json.dumps(steps))
+            self.publish()
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("swarm run %s failed: %s", rid, exc)
+            for st in steps:
+                if st["status"] == "running":
+                    st["status"] = "failed"
+                    st["finished"] = time.time()
+            await asyncio.to_thread(self._update_run, rid, status="failed", steps_json=json.dumps(steps), error=str(exc)[:500])
+            self.publish()
+
+    async def _run_internship_swarm(self, rid: str, sw: dict, steps: list[dict], run_input: dict, provider, model: str) -> dict:
+        cfg = sw.get("config") or {}
+        goal = str(run_input.get("goal") or "Find 2027 summer internships I qualify for at major companies and prepare filled-out applications.").strip()
+        kw_raw = str(run_input.get("keywords") or cfg.get("keywords") or "2027, summer, intern, finance, analyst")
+        keywords = [k.strip() for k in re.split(r"[,\n]+", kw_raw) if k.strip()]
+        boards = run_input.get("boards")
+        if isinstance(boards, str):
+            boards = [b.strip() for b in re.split(r"[,\n]+", boards) if b.strip()]
+        if not boards:
+            boards = list(cfg.get("boards") or [f"{b['ats']}:{b['slug']}" for b in DEFAULT_ATS_BOARDS[:8]])
+        manual_jobs = parse_manual_jobs(str(run_input.get("manual_jobs") or ""))
+        max_apps = max(1, min(int(run_input.get("max_apps") or cfg.get("max_apps") or 3), 8))
+
+        # Step 1: Candidate Profile Agent
+        s0 = steps[0]
+        s0["status"], s0["started"] = "running", time.time()
+        await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+        self.publish()
+
+        materials = await asyncio.to_thread(
+            self._gather_materials, ["resume", "transcript", "cv", "gpa", "education", "experience", goal]
+        )
+        profile_prompt = (
+            f"Goal: {goal}\n\n"
+            f"Candidate documents from Bookshelf/Sources:\n{materials or '(No resume/transcript files indexed yet — note what is missing cleanly.)'}\n\n"
+            "Return ONLY a JSON object with keys: full_name, university, major, gpa, graduation, location_pref, "
+            "target_roles (list), key_skills (list), coursework (list), highlights (list of 3-5 factual achievements), "
+            "missing_materials (list of any missing docs like resume or transcript)."
+        )
+        prof_text, prof_think = await self._complete(provider, model, sw["agents"][0]["prompt"], profile_prompt, max_tokens=1100)
+        profile = _extract_json(prof_text)
+        if not isinstance(profile, dict):
+            profile = {"summary": prof_text[:1500]}
+        s0["thinking"], s0["output"], s0["status"], s0["finished"] = prof_think, json.dumps(profile, indent=2), "done", time.time()
+        await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+        self.publish()
+
+        # Step 2: Role Scout Agent
+        s1 = steps[1]
+        s1["status"], s1["started"] = "running", time.time()
+        await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+        self.publish()
+
+        fetched = await asyncio.to_thread(fetch_ats_jobs, boards, keywords, 24) if not run_input.get("offline_only") else []
+        candidates = manual_jobs + fetched
+        if not candidates:
+            s1["output"] = "No matching live ATS roles or pasted postings found. Add company boards (e.g. greenhouse:stripe) or paste target job postings."
+            s1["status"], s1["finished"] = "done", time.time()
+            steps[2]["status"] = "skipped"
+            return {"profile": profile, "scouted": 0, "applications": []}
+
+        compact_jobs = [
+            {"idx": i, "company": j["company"], "role": j["role"], "location": j["location"], "url": j["url"], "snippet": j["description"][:350]}
+            for i, j in enumerate(candidates[:18])
+        ]
+        scout_prompt = (
+            f"Candidate profile:\n{json.dumps(profile, indent=2)}\n\n"
+            f"Target goal: {goal}\n"
+            f"Open postings ({len(compact_jobs)}):\n{json.dumps(compact_jobs, indent=2)}\n\n"
+            f"Pick up to {max_apps} roles the candidate best qualifies for. Return ONLY a JSON array of objects: "
+            '[{"idx": 0, "fit_score": 88, "fit_reason": "one concise sentence citing candidate fit"}]'
+        )
+        scout_text, scout_think = await self._complete(provider, model, sw["agents"][1]["prompt"], scout_prompt, max_tokens=900)
+        picked = _extract_json(scout_text)
+        selected: list[tuple[dict, int, str]] = []
+        if isinstance(picked, list):
+            for item in picked[:max_apps]:
+                if not isinstance(item, dict):
+                    continue
+                idx = item.get("idx")
+                if isinstance(idx, int) and 0 <= idx < len(compact_jobs):
+                    score = max(0, min(100, int(item.get("fit_score") or 75)))
+                    reason = str(item.get("fit_reason") or "Matches candidate background and target criteria.")[:240]
+                    selected.append((candidates[idx], score, reason))
+        if not selected:
+            # Deterministic fallback to top pre-scored roles if a small local model returned non-JSON.
+            for j in candidates[:max_apps]:
+                selected.append((j, 75, "Matched target internship keywords."))
+
+        s1["thinking"] = scout_think
+        s1["output"] = f"Scouted {len(candidates)} postings; selected {len(selected)} qualifying role(s):\n" + "\n".join(
+            f"- {j['company']} — {j['role']} ({sc}/100): {rs}" for j, sc, rs in selected
+        )
+        s1["status"], s1["finished"] = "done", time.time()
+        await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+        self.publish()
+
+        # Step 3: Application Drafter Agent -> Inbox approval cards
+        s2 = steps[2]
+        s2["status"], s2["started"] = "running", time.time()
+        await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+        self.publish()
+
+        created_apps: list[dict] = []
+        draft_thoughts: list[str] = []
+        for job, fit_score, fit_reason in selected:
+            draft_prompt = (
+                f"Candidate profile:\n{json.dumps(profile, indent=2)}\n\n"
+                f"Target Role:\nCompany: {job['company']}\nRole: {job['role']}\nLocation: {job['location']}\n"
+                f"URL: {job['url']}\nDescription: {job['description'][:1200]}\n\n"
+                "Draft a complete, honest application packet grounded ONLY in the candidate profile (use '[Confirm]' for any missing personal field). "
+                "Return ONLY a JSON object with keys:\n"
+                '  "fields": {"Full Name": "...", "University": "...", "Major": "...", "GPA": "...", "Expected Graduation": "...", '
+                '"Relevant Coursework": "...", "Why This Company": "..."},\n'
+                '  "cover_letter": "concise 2-3 paragraph tailored cover letter"'
+            )
+            d_text, d_think = await self._complete(provider, model, sw["agents"][2]["prompt"], draft_prompt, max_tokens=1300)
+            if d_think:
+                draft_thoughts.append(f"[{job['company']}] {d_think}")
+            parsed = _extract_json(d_text)
+            if isinstance(parsed, dict):
+                fields = parsed.get("fields") if isinstance(parsed.get("fields"), dict) else {}
+                cover = str(parsed.get("cover_letter") or "").strip()
+            else:
+                fields = {"Full Name": profile.get("full_name", "[Confirm]"), "University": profile.get("university", "[Confirm]"),
+                          "Major": profile.get("major", "[Confirm]"), "GPA": profile.get("gpa", "[Confirm]")}
+                cover = d_text.strip()
+
+            aid, now = new_id("app_"), time.time()
+            with self.lock:
+                self.db.execute(
+                    "INSERT INTO job_applications(id, run_id, company, role, location, url, fit_score, fit_reason, "
+                    "fields_json, cover_letter, status, note_uid, batch_id, created, updated) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (aid, rid, job["company"][:120], job["role"][:160], job["location"][:120], job["url"][:500],
+                     fit_score, fit_reason, json.dumps(fields), cover[:8000], "pending_approval", None, None, now, now),
+                )
+                self.db.commit()
+            app_row = self.get_application(aid)
+            self._register_app_inbox(app_row)
+            created_apps.append({"id": aid, "company": app_row["company"], "role": app_row["role"], "fit_score": fit_score})
+
+        s2["thinking"] = "\n\n".join(draft_thoughts)[:8000]
+        s2["output"] = f"Sent {len(created_apps)} filled-out application packet(s) to your Inbox for approval."
+        s2["status"], s2["finished"] = "done", time.time()
+        return {"profile": profile, "scouted": len(candidates), "applications": created_apps}
+
+    async def _run_research_swarm(self, rid: str, sw: dict, steps: list[dict], run_input: dict, provider, model: str) -> dict:
+        goal = str(run_input.get("goal") or "").strip()
+        if not goal:
+            raise ValueError("Enter a topic or task for this swarm to work on.")
+        materials = await asyncio.to_thread(self._gather_materials, [goal])
+        prior_outputs: list[str] = []
+
+        for idx, agent in enumerate(sw["agents"]):
+            st = steps[idx]
+            st["status"], st["started"] = "running", time.time()
+            await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+            self.publish()
+
+            user_msg = f"Task: {goal}\n\n"
+            if materials:
+                user_msg += f"Relevant excerpts from the user's Bookshelf & Sources:\n{materials[:9000]}\n\n"
+            if prior_outputs:
+                user_msg += "Work from earlier agents in this swarm:\n" + "\n\n---\n\n".join(prior_outputs) + "\n\n"
+            user_msg += "Carry out your specific role thoroughly and cite exact note/document titles where used."
+
+            out_text, think_text = await self._complete(provider, model, agent["prompt"], user_msg, max_tokens=1600)
+            st["thinking"], st["output"], st["status"], st["finished"] = think_text, out_text, "done", time.time()
+            prior_outputs.append(f"### {agent['name']}\n{out_text}")
+            await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+            self.publish()
+
+        final_md = steps[-1]["output"] if steps else ""
+        folder = str((sw.get("config") or {}).get("folder") or "Swarms")
+        proposal_id = None
+        if final_md.strip() and hasattr(self.hub, "bookshelf_tools"):
+            try:
+                res = await self.hub.bookshelf_tools.propose(
+                    f"swarm:{sw['id']}",
+                    [{
+                        "op": "create",
+                        "folder": folder,
+                        "title": f"{sw['name']} — {goal[:60]}",
+                        "type": "note",
+                        "tags": ["swarm", sw["template"]],
+                        "source": f"swarm:{rid}",
+                        "body": final_md,
+                    }],
+                    f"{sw['name']}: {goal[:120]}",
+                )
+                proposal_id = res.get("proposal_id") if isinstance(res, dict) else None
+            except Exception as exc:  # noqa: BLE001
+                log.warning("swarm %s proposal failed: %s", rid, exc)
+        return {"goal": goal, "proposal_id": proposal_id, "final": final_md[:4000]}

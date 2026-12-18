@@ -64,6 +64,7 @@ from .knowledge.roles import Librarian, Reviewer, provider_choices
 from .knowledge.semantic import Semantic
 from .knowledge.trust import LEVELS, ROLES, Trust, agent_key, allows, label as agent_label
 from .store import Store
+from .swarms import SwarmEngine
 from .sync import ChangeLog, Device, migrate, new_id
 
 log = logging.getLogger("sage_os")
@@ -170,6 +171,7 @@ class Hub:
         self.briefings = Briefings(cfg.store.with_name("briefings.db"), self)
         self.digests = Digests(cfg.store.with_name("digest.db"), self)
         self.briefs = Briefs(self.store.db, self.store.lock, self)
+        self.swarms = SwarmEngine(self.store.db, self.store.lock, self)
         # Y1.4: changes to synced tables are logged alongside the row (sync/changelog.py)
         self.changelogs = {
             "hub.db": ChangeLog(self.store.db, "hub.db", self.device.id, self.store.lock),
@@ -1041,6 +1043,28 @@ class BriefSaveRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
 
 
+class SwarmCreateBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=400)
+    template: str = Field(default="custom", max_length=40)
+    agents: list[dict] = Field(min_length=1, max_length=8)
+    config: dict = Field(default_factory=dict)
+
+
+class SwarmRunBody(BaseModel):
+    provider: str | None = Field(default=None, max_length=80)
+    model: str | None = Field(default=None, max_length=200)
+    input: dict = Field(default_factory=dict)
+
+
+class AppStatusBody(BaseModel):
+    status: str = Field(max_length=40)
+
+
+class GoogleFoldersBody(BaseModel):
+    folders: list[str] = Field(min_length=1, max_length=50)
+
+
 class EngineModel(BaseModel):
     model: str = Field(min_length=1, max_length=300)
 
@@ -1210,6 +1234,8 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             hub.agents["chat"].publish()
         hub.digests.publish()
         hub.briefs.publish()
+        hub.swarms.sync_inbox()
+        hub.swarms.publish()
         await hub.sync.apply()                         # P1: the sync listener, if this device has paired devices
         if hub.engine:
             orphan = await asyncio.to_thread(hub.engine.reap_orphan)
@@ -2001,6 +2027,90 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
         except ProposalError as exc:
             raise HTTPException(400, str(exc))
 
+    # -- Personal Agents & Task Swarms Studio (D55) -----------------------------------------------------
+    @app.get("/api/swarms")
+    async def swarms_get():
+        return await asyncio.to_thread(hub.swarms.snapshot)
+
+    @app.post("/api/swarms", dependencies=W)
+    async def swarms_create(body: SwarmCreateBody):
+        try:
+            return await asyncio.to_thread(hub.swarms.create_swarm, body.name, body.description, body.template, body.agents, body.config)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/swarms/{sid}/delete", dependencies=W)
+    async def swarms_delete(sid: str):
+        try:
+            await asyncio.to_thread(hub.swarms.delete_swarm, sid)
+            return {"ok": True}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/swarms/{sid}/run", dependencies=W)
+    async def swarms_run(sid: str, body: SwarmRunBody):
+        provider, model = body.provider, body.model
+        if not provider:
+            serving = hub.engine.serving if hub.engine else None
+            if serving and serving.get("ready"):
+                provider, model = "engine", model or serving["id"]
+            else:
+                for p in await provider_models():
+                    if p["id"] == "hermes-router" or p.get("kind") != "local" or not p.get("models"):
+                        continue
+                    provider = p["id"]
+                    model = model or p["models"][0]["id"]
+                    break
+        if not provider:
+            raise HTTPException(400, "No model is chosen for this swarm. Pick a local or cloud model above first.")
+        if provider not in hub.providers:
+            raise HTTPException(400, f"no model provider {provider!r}")
+        if provider == "engine" and hub.engine:
+            if not model:
+                model = (hub.engine.serving or {}).get("id")
+            if model and hub.engine.binary():
+                serving = hub.engine.serving
+                if not serving or serving.get("id") != model:
+                    try:
+                        await asyncio.to_thread(hub.engine.start, model)
+                        hub.panel("engine", hub.engine.status())
+                        hub.event("system", "engine", "engine.started", {"model": model})
+                    except EngineError as exc:
+                        raise HTTPException(400, str(exc))
+        if not model:
+            raise HTTPException(400, "No model is chosen for this swarm.")
+        try:
+            run = await asyncio.to_thread(hub.swarms.start_run, sid, provider, model, body.input)
+        except KeyError:
+            raise HTTPException(404, "no such agent or swarm")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        hub.event("knowledge", "swarms", "swarm.started", {"run": run["id"], "swarm": run["swarm_name"]})
+        return run
+
+    @app.get("/api/swarms/runs/{rid}")
+    async def swarms_run_get(rid: str):
+        try:
+            return await asyncio.to_thread(hub.swarms.get_run, rid)
+        except KeyError:
+            raise HTTPException(404, "no such swarm run")
+
+    @app.post("/api/swarms/runs/{rid}/cancel", dependencies=W)
+    async def swarms_run_cancel(rid: str):
+        try:
+            return await asyncio.to_thread(hub.swarms.cancel_run, rid)
+        except KeyError:
+            raise HTTPException(404, "no such swarm run")
+
+    @app.post("/api/swarms/applications/{aid}/status", dependencies=W)
+    async def swarms_app_status(aid: str, body: AppStatusBody):
+        try:
+            return await asyncio.to_thread(hub.swarms.update_application_status, aid, body.status)
+        except KeyError:
+            raise HTTPException(404, "no such application")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
     # -- Google Drive (D22.5) ---------------------------------------------------------------------------
     # Google sends the browser back to this machine. Loopback only: a remote device can't finish sign-in.
     google_redirect = f"http://127.0.0.1:{cfg.port}/api/google/callback"
@@ -2053,9 +2163,6 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             raise HTTPException(400, str(exc))
         selected = list(hub.sources.specs["gdrive"].include) if "gdrive" in hub.sources.specs else []
         return {"folders": folders, "selected": selected}
-
-    class GoogleFoldersBody(BaseModel):
-        folders: list[str] = Field(min_length=1, max_length=50)
 
     @app.post("/api/google/folders", dependencies=W)
     async def google_set_folders(body: GoogleFoldersBody):

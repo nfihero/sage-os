@@ -16,9 +16,9 @@ const SERVICES = [
 
 type ThemeCtl = { theme: Theme; setTheme: (t: Theme) => void; motion: Motion; setMotion: (m: Motion) => void };
 
-export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, onSafety, theme, onLogo, onBookshelf, onBrief, onGuide, onModels, onConnect, onUsage, onReport }: {
+export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, onSafety, theme, onLogo, onBookshelf, onBrief, onSwarms, onGuide, onModels, onConnect, onUsage, onReport }: {
   hub: HubState; inboxCount: number; compact: boolean; unseen: Guard[]; showUsage?: boolean; onSafety: () => void; theme: ThemeCtl; onLogo?: () => void;
-  onBookshelf: () => void; onBrief: () => void; onGuide: () => void; onModels: () => void; onConnect: () => void; onUsage: () => void; onReport: () => void;
+  onBookshelf: () => void; onBrief: () => void; onSwarms?: () => void; onGuide: () => void; onModels: () => void; onConnect: () => void; onUsage: () => void; onReport: () => void;
 }) {
   const vault = hub.panels.vault;
   const now = useNow(1000);
@@ -66,6 +66,12 @@ export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, on
           title="Drop a document for a fast, cited Executive Brief, Study Guide or Financial summary">
           SUMMARIZE
         </button>
+        {onSwarms && (
+          <button className="chip" onClick={onSwarms} data-testid="swarms-open"
+            title="Deploy personal agents & task swarms (e.g. 2027 Internship Scout & Applier)">
+            AGENTS
+          </button>
+        )}
         <button className="chip" onClick={onBookshelf} data-testid="bookshelf-open"
           title={vault ? `Bookshelf: ${vault.count} notes${vault.problems ? `, ${vault.problems} with problems` : ""}` : "Bookshelf"}>
           BOOKSHELF <span className="font-dot text-[15px] leading-none">{vault?.count ?? "–"}</span>

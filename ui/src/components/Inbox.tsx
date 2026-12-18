@@ -290,9 +290,41 @@ function Card({ it, now, onOpenTask, onReview, picked, onPick }: {
         <Ago ts={it.created} now={now} className="ml-auto" />
       </div>
       <div className="mt-1 text-[13px] text-ink">{it.title}</div>
-      {it.detail && (it.source === "gamemode" || it.source === "bookshelf" || it.source === "trust"
+      {it.detail && (it.source === "gamemode" || it.source === "bookshelf" || it.source === "trust" || it.source === "swarm"
         ? <p className="copy mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-ink/85">{it.detail}</p>     /* sentences */
         : <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap border border-cyan/15 bg-void/70 p-1.5 text-[12px] text-ink/85">{it.detail}</pre>)}
+      {it.source === "swarm" && it.context.kind === "application" && (
+        <div className="mt-1.5 flex flex-col gap-1.5 border border-cyan/25 bg-cyan/[.03] p-2 text-[11.5px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="text-left font-mono text-cyan hover:underline" onClick={() => setShow(!show)}>
+              {show ? "▾ Hide filled application" : "▸ Inspect filled application & cover letter"}
+            </button>
+            {/^https?:\/\//.test(String(it.context.url ?? "")) && (
+              <a href={String(it.context.url)} target="_blank" rel="noreferrer noopener"
+                className="ml-auto font-mono text-[11px] text-cyan hover:underline">OPEN JOB POSTING ↗</a>
+            )}
+          </div>
+          {show && (
+            <div className="flex flex-col gap-2 border-t border-cyan/15 pt-1.5">
+              {it.context.fields && Object.keys(it.context.fields).length > 0 && (
+                <div className="grid gap-1">
+                  {Object.entries(it.context.fields as Record<string, string>).map(([k, v]) => (
+                    <div key={k} className="copy text-[11.5px]"><span className="text-mute">{k}:</span> <span className="text-ink/90">{String(v)}</span></div>
+                  ))}
+                </div>
+              )}
+              {it.context.cover_letter && (
+                <div>
+                  <div className="text-[10.5px] uppercase tracking-[.14em] text-mute">Tailored Cover Letter</div>
+                  <pre className="mt-0.5 max-h-44 overflow-auto whitespace-pre-wrap font-sans text-[12px] leading-snug text-ink/85">
+                    {String(it.context.cover_letter)}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {proposal && <VerdictLine items={[it]} />}
       {proposal && (it.context.changes ?? []).length > 0 && (
         <button className="chip mt-1.5 h-7 px-2.5" onClick={() => onReview(it)}

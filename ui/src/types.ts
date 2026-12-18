@@ -161,10 +161,37 @@ export type BriefJob = {
   created: number; updated: number;
 };
 
+export type SwarmAgent = { id: string; name: string; role: string; prompt: string };
+export type SwarmDef = {
+  id: string; name: string; description: string; template: string;
+  config: Record<string, any>; agents: SwarmAgent[]; builtin?: boolean; created: number; updated: number;
+};
+export type SwarmStep = {
+  id: string; name: string; role: string; status: "queued" | "running" | "done" | "failed" | "skipped";
+  thinking: string; output: string; started: number | null; finished: number | null;
+};
+export type SwarmRun = {
+  id: string; swarm_id: string; swarm_name: string; provider: string; model: string;
+  status: "running" | "done" | "failed" | "cancelled";
+  input: Record<string, any>; steps: SwarmStep[]; results: Record<string, any>; error: string | null;
+  created: number; updated: number;
+};
+export type JobApplication = {
+  id: string; run_id: string; company: string; role: string; location: string; url: string;
+  fit_score: number; fit_reason: string; fields: Record<string, string>; cover_letter: string;
+  status: "pending_approval" | "approved" | "submitted" | "confirmed" | "rejected";
+  note_uid: string | null; batch_id: string | null; created: number; updated: number;
+};
+export type SwarmsPanel = {
+  swarms: SwarmDef[]; runs: SwarmRun[]; applications: JobApplication[];
+  default_boards: { ats: string; slug: string; company: string }[];
+};
+
 export type Panels = {
   gamemode?: GameModePanel;
   digests?: { jobs: DigestJob[] };
   briefs?: { jobs: BriefJob[] };
+  swarms?: SwarmsPanel;
   engine?: EnginePanel;
   chat?: { sessions: ChatSessionInfo[] };
   board?: Board; gpu?: Gpu; health?: Health; safety?: Guard[]; sessions?: ProfileSessions[];

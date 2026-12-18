@@ -12,6 +12,21 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.39.0] — 2026-12-17
+
+Personal Agents & Task Swarms Studio with flagship **2027 Internship Scout & Applier**, filled-out Inbox application cards, and Application Tracker (D55).
+**Gate: 385 Linux pytest passed (4 new tests in `test_swarms.py`), UI build clean, visually verified at 1440×900, 1366×768 and 375×812.**
+
+### Added
+- **Personal Agents & Task Swarms Studio (`AGENTS` tab & top-bar button, `Swarms.tsx`, `swarms.py`):** Build, customize, and run 1–6 specialist agent pipelines sequentially (laptop-safe on 8 GB Macs) with an explicit local-first model picker and live per-agent IDE step lanes (status, collapsible thinking trace, and output).
+- **Built-in starter swarms:**
+  - **2027 Internship Scout & Applier:** Reads your resume & transcript from Bookshelf/Sources (`Candidate Profile`), discovers open roles via SSRF-safe public Greenhouse/Lever/Ashby ATS APIs or pasted Fortune 500 postings (`Role Scout`), and drafts filled-out application fields + tailored cover letters directly into your **Inbox** (`Application Drafter`).
+  - **Financial Filing Deep-Dive** and **Exam Prep & Study Swarm**, plus **+ NEW SWARM** to create custom personal agents/swarms.
+- **Filled-out Application Inbox Cards & Tracker:** Inspect filled fields and tailored cover letters right inside the **Inbox** before approving; approving files the packet to `Applications/` in your Bookshelf (journaled, exact undo) and tracks status (`In Inbox` → `Approved` → `Submitted` → `Confirmed`) with 1-click **COPY FIELDS** and **OPEN APPLY PAGE ↗**.
+
+### Fixed
+- **FastAPI postponed annotations on POST body models:** Hoisted `GoogleFoldersBody`, `SwarmCreateBody`, `SwarmRunBody`, and `AppStatusBody` to module level in `app.py` so JSON bodies parse cleanly (fixes `POST /api/google/folders` 422).
+
 ## [0.38.0] — 2026-12-17
 
 First-open Setup & Guide Wizard, local-first Quick Brief model picker, clickable clean smoke checks, and read-only Google Drive folder picker with automatic Inbox Quick Brief ingestion (D54).

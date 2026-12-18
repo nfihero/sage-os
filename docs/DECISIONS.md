@@ -1323,6 +1323,24 @@ review.
   5. **Updated sequence:** `0.38.0` (this pass) → `0.39.0` (Personal Agents & Task Swarms studio) → `0.40.0` (Offline Local OCR `S2`) → Wave 1 tester invites.
 - **Revisit if:** users want Google Drive polling on a background timer (in addition to Sync now) or want to customize the default Drive Inbox Quick Brief style.
 
+## D55 — Personal Agents & Task Swarms Studio (flagship: 2027 Internship Scout & Applier)
+
+- **Date / by:** 2026-12-17, owner (wants to deploy personal agents/swarms for specific tasks — first use case: use resume, transcript, and application materials to find open 2027 summer internships at Fortune 500 / major companies, show filled-out applications in the Inbox for approval, file/track approved applications, with visible Browser Auto-Fill + read-only Gmail confirmation email watcher planned next in `0.40.0`)
+- **Status:** accepted; built in `0.39.0`.
+- **Why:**
+  1. Single-turn chat wasn't enough for repeatable multi-step personal workflows like internship recruiting, financial deep-dives, or exam prep.
+  2. Small local laptop models (like Qwen 3.5 4B on an 8 GB MacBook) perform best with structured sequential pipelines (Lead → Specialists → Reviewer) rather than free-form multi-agent chat loops.
+  3. Any external or persistent action (application packets, notes) must still obey Sage OS's core rule (I1): previewed in full inside the **Inbox** and executed only on explicit user approval.
+- **Decision:**
+  1. **Personal Agents & Swarms engine (`hub/sage_os_hub/swarms.py`):** Persists swarm definitions (`agent_swarms`), per-agent run history (`swarm_runs`), and application packets (`job_applications`) in `hub.db` (all labelled `LOCAL` in `sync/manifest.py`; approved notes sync via Library). Runs specialists step-by-step on local models (safe on 8 GB laptops), auto-starts explicitly picked on-disk local models, and never silently falls back to cloud APIs.
+  2. **Three starter templates + custom builder:**
+     - **2027 Internship Scout & Applier (`tpl_internship_2027`):** `1 · Candidate Profile` (reads resume & transcript from Bookshelf/Sources) → `2 · Role Scout` (queries SSRF-safe allowlisted public ATS JSON APIs for Greenhouse, Lever, and Ashby + optional pasted Fortune 500 postings) → `3 · Application Drafter` (generates structured application fields + tailored cover letter and sends each packet as a `source="swarm"` Inbox approval card).
+     - **Financial Filing Deep-Dive (`tpl_filing_deepdive`)** and **Exam Prep & Study Swarm (`tpl_exam_prep`)**, plus a **+ NEW SWARM** builder for 1–6 custom specialist agents.
+  3. **Rich Inbox approval cards & Application Tracker:** `Inbox.tsx` renders filled-out application fields, tailored cover letter preview, and safe `https?://` job link inline before approval. Clicking **Approve & file** writes `Applications/<Company> — <Role>.md` through the single journaled writer (secret-screened, exact undo) and moves the item to **Tracker** (`approved` → `submitted` → `confirmed`) with 1-click **COPY FIELDS** and **OPEN APPLY PAGE ↗**.
+  4. **Updated release sequence:** `0.39.0` (this pass) → `0.40.0` (Human-in-the-loop Visible Browser Auto-Fill + Read-only Gmail Confirmation Watcher) → `0.41.0` (Offline Local OCR `S2`) → Wave 1 tester invites.
+- **Revisit if:** users want scheduled/recurring swarm triggers or parallel specialist execution when running on cloud APIs.
+
+
 
 
 

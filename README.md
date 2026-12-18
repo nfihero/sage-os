@@ -67,6 +67,9 @@ data stays (see *Where your data lives* below) until you delete that folder your
 
 ## What it does
 
+- **Personal Agents & Task Swarms Studio (v0.39.0, D55):** deploy built-in or custom multi-agent swarms (including
+  the **2027 Internship Scout & Applier**, **Financial Filing Deep-Dive**, and **Exam Prep**) with live per-agent
+  IDE step lanes, filled-out application review cards in your **Inbox**, and an Application Tracker filed into your Bookshelf.
 - **Setup & Guide Wizard, Read-Only Google Drive Inbox & Explicit Brief Picker (v0.38.0, D54):** 3-step first-open
   wizard prompting both local and cloud AI setup, read-only Google Drive folder sync with automatic local Quick Brief
   cards in your Inbox, an explicit model picker in Quick Brief (never silently hitting cloud APIs), and clean clickable
