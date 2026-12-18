@@ -8,7 +8,7 @@ export type ConnectSection = "computer" | "claude" | "openai" | "gemini" | "olla
 type Cloud = { id: "openai" | "gemini"; label: string; key_url: string; billing: string; connected: boolean; key_source: string | null };
 type Conns = {
   engine: { installed: boolean; serving: { id: string; ready: boolean } | null };
-  claude: { connected: boolean; cli: boolean; logged_in: boolean | null };
+  claude: { connected: boolean; cli: boolean; cli_path?: string | null; on_path?: boolean; logged_in: boolean | null };
   ollama: { connected: boolean }; hermes: { connected: boolean }; cloud: Cloud[];
 };
 
@@ -28,7 +28,9 @@ export default function Connect({ focus, onClose, onModels, onUsage }: {
   const cloud = (id: string) => c?.cloud.find((x) => x.id === id);
   const state: Record<ConnectSection, string> = {
     computer: c?.engine.serving?.ready ? `running ${c.engine.serving.id}` : c?.engine.installed ? "installed, no model running" : "not set up",
-    claude: !c?.claude.connected ? "not connected" : !c.claude.cli ? "Claude Code not installed" : c.claude.logged_in === false ? "sign in needed" : "connected",
+    claude: !c?.claude.connected
+      ? (c?.claude.cli ? "found · not connected" : "not installed")
+      : !c.claude.cli ? "Claude Code not installed" : c.claude.logged_in === false ? "sign in needed" : "connected",
     openai: cloud("openai")?.connected ? "connected" : "not connected",
     gemini: cloud("gemini")?.connected ? "connected" : "not connected",
     ollama: c?.ollama.connected ? "found" : "not found",
@@ -131,13 +133,17 @@ function ClaudeConnect({ c, onDone }: { c: Conns | null; onDone: () => void }) {
     setMsg(null);
     try {
       const r = await post<{ cli: string | null; logged_in: boolean | null }>("/api/agents/claude/connect");
-      setMsg(!r.cli ? "Claude Code isn't installed on this computer yet (step 1)." : r.logged_in === false ? "Connected; now sign in (step 2), then press CONNECT again to check." : "Connected. Pick Claude Code in the AI picker.");
+      setMsg(!r.cli
+        ? "Claude Code isn't installed on this computer yet — run the install command above, then press CONNECT again."
+        : r.logged_in === false
+          ? "Found Claude Code; now run the sign-in command above, finish in the browser, and press CONNECT again."
+          : "Connected. Pick Claude Code in the AI picker.");
       onDone();
     } catch (e) { setMsg(String((e as Error).message)); }
   };
   const done = c?.claude.connected && c.claude.cli && c.claude.logged_in !== false;
   return <div className="flex flex-col gap-3">
-    {!done && <SignIn />}
+    {!done && <SignIn cliPath={c?.claude.cli_path ?? null} onPath={!!c?.claude.on_path} />}
     <div className="flex flex-wrap items-center gap-3">
       <button className="chip h-8 px-4" onClick={go}>{done ? "CONNECTED ✓ · CHECK AGAIN" : "CONNECT"}</button>
       {msg && <span className="copy text-[12.5px] text-amber">{msg}</span>}
@@ -190,24 +196,62 @@ function KeyGuide({ service, onDone, onUsage }: { service: Cloud; onDone: () => 
   );
 }
 
-/** The one terminal step on the main path (O0): the exact command, a COPY button, and how to open a terminal. */
-function SignIn() {
-  const cmd = "claude auth login";
+function CopyCmd({ label, cmd, note }: { label: string; cmd: string; note?: string }) {
   const [copied, setCopied] = useState(false);
-  const mac = /Mac/i.test(navigator.platform || navigator.userAgent);
   const copy = async () => {
     try { await navigator.clipboard.writeText(cmd); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* select it by hand */ }
   };
   return (
-    <div className="flex max-w-[560px] flex-col gap-2 border border-dashed border-cyan/30 p-3">
-      <div className="copy text-[13px] text-ink">The sign-in command</div>
+    <div className="flex max-w-[580px] flex-col gap-1.5 border border-dashed border-cyan/30 p-3">
+      <div className="copy text-[13px] text-ink">{label}</div>
       <div className="flex items-center gap-2">
-        <code className="flex-1 select-all border border-cyan/30 bg-void/80 px-2 py-1 font-mono text-[13px] text-cyan">{cmd}</code>
-        <button className="chip h-8 px-3" onClick={copy}>{copied ? "COPIED ✓" : "COPY"}</button>
+        <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap select-all border border-cyan/30 bg-void/80 px-2 py-1 font-mono text-[12.5px] text-cyan">{cmd}</code>
+        <button className="chip h-8 flex-none px-3" onClick={copy}>{copied ? "COPIED ✓" : "COPY"}</button>
       </div>
-      <p className="copy m-0 text-[12.5px] text-ink/75">{mac
-        ? "To open a terminal: press Command and Space, type Terminal, and press Return. Paste the command (Command V), press Return, and follow the browser."
-        : "To open a terminal: press the Windows key, type Terminal, and press Enter. Paste the command (right-click, or Ctrl V), press Enter, and follow the browser."}</p>
+      {note && <p className="copy m-0 text-[12px] text-ink/75">{note}</p>}
+    </div>
+  );
+}
+
+/** The one terminal step on the main path (O0): adapts when Claude Code isn't installed or lives off-PATH (e.g. Claude Desktop). */
+function SignIn({ cliPath, onPath }: { cliPath: string | null; onPath: boolean }) {
+  const ua = navigator.platform || navigator.userAgent;
+  const mac = /Mac/i.test(ua);
+  const win = /Win/i.test(ua);
+  const installCmd = win ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash";
+  const shellHint = mac
+    ? "Open Terminal (press Command + Space, type Terminal, press Return), paste with Command + V, and press Return."
+    : win
+      ? "Open PowerShell (press the Windows key, type PowerShell, press Enter), paste (right-click or Ctrl + V), and press Enter."
+      : "Open a terminal, paste the command, and press Enter.";
+
+  let signInCmd = "claude auth login";
+  let signInLabel = "The sign-in command";
+  let signInNote = `${shellHint} Finish signing in with your Claude account in the browser, then press CONNECT below.`;
+
+  if (!cliPath) {
+    signInLabel = "Step 2 · Sign in (after installing)";
+    signInCmd = win ? "claude auth login" : 'export PATH="$HOME/.local/bin:$PATH" && claude auth login';
+    signInNote = win
+      ? "Run this after install finishes (if PowerShell doesn't recognize `claude`, open a new PowerShell window first), finish in the browser, then press CONNECT."
+      : "Paste this in the same Terminal window once the install finishes, follow the browser sign-in, then press CONNECT below.";
+  } else if (!onPath) {
+    const quoted = win ? `& "${cliPath.replace(/"/g, '`"')}" auth login` : `"${cliPath.replace(/(["\\$`])/g, "\\$1")}" auth login`;
+    signInLabel = "Sign-in command (using detected Claude CLI)";
+    signInCmd = quoted;
+    signInNote = `Claude Code was found on this computer (outside your shell PATH, e.g. from the Claude desktop app). ${shellHint}`;
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      {!cliPath && (
+        <CopyCmd
+          label="Step 1 · Install Claude Code (not found on this computer yet)"
+          cmd={installCmd}
+          note={shellHint}
+        />
+      )}
+      <CopyCmd label={signInLabel} cmd={signInCmd} note={signInNote} />
     </div>
   );
 }

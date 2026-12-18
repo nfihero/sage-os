@@ -27,6 +27,7 @@ Personal Agents & Task Swarms Studio with flagship **2027 Internship Scout & App
 
 ### Fixed
 - **FastAPI postponed annotations on POST body models:** Hoisted `GoogleFoldersBody`, `SwarmCreateBody`, `SwarmRunBody`, and `AppStatusBody` to module level in `app.py` so JSON bodies parse cleanly (fixes `POST /api/google/folders` 422).
+- **Claude Code Connect (`Connect.tsx`, `claude.py`, `/api/connections`):** Detects whether the Claude Code CLI is installed and on `PATH`. When missing, shows the 1-line OS install command (`curl -fsSL https://claude.ai/install.sh | bash` on macOS/Linux, `irm https://claude.ai/install.ps1 | iex` on Windows) plus a `PATH`-safe sign-in command; when only Claude Desktop's bundled CLI is present off-`PATH`, shows the exact discovered binary path; re-discovers newly installed CLIs without restarting Sage OS.
 
 ## [0.38.0] — 2026-12-17
 

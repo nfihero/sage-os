@@ -42,13 +42,21 @@ def test_connect_claude_from_the_chat_space(env, monkeypatch):
     hub, client = env
     from sage_os_hub.connectors import claude as claude_mod
     monkeypatch.setattr(claude_mod, "find_cli", lambda: None)              # no CLI here: connected, not signed in
+    monkeypatch.setattr(claude_mod, "cli_on_path", lambda: False)
+    before = client.get("/api/connections").json()["claude"]
+    assert before["cli"] is False and before["cli_path"] is None and before["on_path"] is False
     assert client.post("/api/agents/claude/connect").status_code == 403
     r = client.post("/api/agents/claude/connect", headers=H).json()
-    assert r["connected"] is True and "claude" in hub.agents
+    assert r["connected"] is True and r["cli"] is None and "claude" in hub.agents
     saved = tomllib.loads(hub.cfg.local_config.read_text(encoding="utf-8"))
     assert saved["agents"]["claude"] is True                               # remembered for next start
     assert any(a["agent"] == "claude" for a in client.get("/api/ais").json()["ais"])
     assert client.post("/api/agents/claude/connect", headers=H).status_code == 200      # twice is fine
+    # Installing Claude Desktop / CLI later is picked up without restarting the hub
+    fake_cli = "/Users/test/Library/Application Support/Claude/claude-code/1.0.0/claude"
+    monkeypatch.setattr(claude_mod, "find_cli", lambda: fake_cli)
+    after = client.get("/api/connections").json()["claude"]
+    assert after["cli"] is True and after["cli_path"] == fake_cli and after["on_path"] is False
 
 
 class FakeEngine:

@@ -128,6 +128,11 @@ def find_cli() -> str | None:
     return shutil.which("claude")
 
 
+def cli_on_path() -> bool:
+    """Whether bare `claude` resolves on the current shell PATH."""
+    return bool(shutil.which("claude"))
+
+
 def summarize_input(tool: str, inp: dict) -> str:
     if tool == "Bash":
         return inp.get("command", "")
@@ -324,6 +329,11 @@ class ClaudeConnector(AgentConnector):
 
     async def check_auth(self) -> bool | None:
         """`claude auth status` (JSON, no secrets) -> loggedIn. Runs without touching credentials."""
+        if not self.cli:
+            found = find_cli()
+            if found:
+                self.cli = found
+                self.publish_sessions()
         if not self.cli:
             return None
         try:

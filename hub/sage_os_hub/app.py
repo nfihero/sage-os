@@ -805,7 +805,8 @@ class Hub:
             self.event("system", "claude", "agent.connected", {"agent": "claude"})
         c = self.agents["claude"]
         await c.check_auth()
-        return {"connected": True, "cli": c.cli, "logged_in": c.logged_in}
+        from .connectors.claude import cli_on_path
+        return {"connected": True, "cli": c.cli, "on_path": cli_on_path(), "logged_in": c.logged_in}
 
     async def setup_model(self, model_id: str):
         """Install llama.cpp (if needed), download the model (if needed), start it. Progress is the engine's jobs."""
@@ -2203,10 +2204,15 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
     @app.get("/api/connections")
     async def connections():
         """Every way to connect an AI, with whether it's connected here (keys are never returned)."""
+        from .connectors.claude import cli_on_path, find_cli as find_claude_cli
         c = hub.agents.get("claude")
+        cli_path = (c.cli if c and c.cli else None) or find_claude_cli()
+        if c and not c.cli and cli_path:
+            c.cli = cli_path
         e = hub.engine.status() if hub.engine else None
         out = {"engine": {"installed": bool(e and e.get("binary")), "serving": (e or {}).get("serving")},
-               "claude": {"connected": c is not None, "cli": bool(c and c.cli), "logged_in": c.logged_in if c else None},
+               "claude": {"connected": c is not None, "cli": bool(cli_path), "cli_path": cli_path,
+                          "on_path": cli_on_path(), "logged_in": c.logged_in if c else None},
                "ollama": {"connected": "ollama" in hub.providers},
                "hermes": {"connected": any(a.vendor == "hermes" for a in hub.agents.values())},
                "cloud": []}
