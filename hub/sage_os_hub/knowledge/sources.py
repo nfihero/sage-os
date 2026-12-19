@@ -404,6 +404,36 @@ class SourceLibrary:
         with self.lock:
             return self.db.execute("SELECT rel, status FROM files WHERE source=? ORDER BY rel", (name,)).fetchall()
 
+    def list_files(self, source: str | None = None, limit: int = 200) -> list[dict]:
+        """Flat list of indexed/copied files across sources (newest first) for the unified Bookshelf & Swarms picker."""
+        lim = max(1, min(int(limit), 500))
+        with self.lock:
+            if source:
+                rows = self.db.execute(
+                    "SELECT source, rel, size, mtime, status, chars, reason FROM files "
+                    "WHERE source=? AND status IN ('indexed', 'copied') ORDER BY mtime DESC, rel ASC LIMIT ?",
+                    (source, lim),
+                ).fetchall()
+            else:
+                rows = self.db.execute(
+                    "SELECT source, rel, size, mtime, status, chars, reason FROM files "
+                    "WHERE status IN ('indexed', 'copied') ORDER BY mtime DESC, rel ASC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        return [
+            {
+                "source": r[0],
+                "path": r[1],
+                "title": Path(r[1]).name,
+                "size": r[2],
+                "mtime": r[3],
+                "status": r[4],
+                "chars": r[5],
+                "reason": r[6],
+            }
+            for r in rows
+        ]
+
     def fingerprints(self) -> dict[tuple[str, str], str]:
         """(source, path) -> what identifies this version of its text, for every file with text (K14 re-embeds
         a document only when this changes)."""
@@ -424,7 +454,8 @@ class SourceLibrary:
                             "last_stats": json.loads(last[1]) if last else None,
                             "skipped": [{"path": r, "reason": why} for r, why in skipped],
                             "syncing": self.syncing == name, "google": spec.google})
-            return {"sources": out, "google": self.drive.status() if self.drive else None}
+            total_files = sum(x["files"] for x in out)
+            return {"sources": out, "total_files": total_files, "google": self.drive.status() if self.drive else None}
 
     def search(self, text: str, limit: int = 20) -> dict:
         return self._search(text, fts_query(text), limit)

@@ -318,6 +318,122 @@ def parse_manual_jobs(raw: str) -> list[dict]:
     return out[:20]
 
 
+_EEO_RE = re.compile(
+    r"\b(gender|race|ethnicity|hispanic|latino|veteran|disability|sexual orientation|transgender|pronoun|demographic)\b",
+    re.I,
+)
+
+
+def _domain_company(host: str) -> str:
+    h = (host or "").lower().strip()
+    for prefix in ("www.", "jobs.", "careers.", "boards.", "apply."):
+        if h.startswith(prefix):
+            h = h[len(prefix):]
+    stem = h.split(".")[0] if h else "company"
+    return stem.replace("-", " ").replace("_", " ").title()
+
+
+def resolve_job_url(url: str) -> dict[str, Any]:
+    """Resolve a direct job application URL (e.g. Stripe/Greenhouse, Lever, Ashby) into structured role metadata
+    plus exact custom form questions from public ATS JSON APIs. SSRF-safe."""
+    from urllib.parse import parse_qs, urlparse
+    from .browser_fill import validate_public_url
+
+    safe_url = validate_public_url(url)
+    p = urlparse(safe_url)
+    host = (p.hostname or "").lower()
+    path = p.path or ""
+    qs = parse_qs(p.query)
+
+    # 1. Detect Greenhouse board slug + job id (boards.greenhouse.io, job-boards.greenhouse.io, ?gh_jid=, or /careers/apply/.../<id>)
+    gh_slug: str | None = None
+    gh_id: str | None = None
+    m = re.search(r"greenhouse\.io/([a-z0-9_-]+)/jobs/(\d{4,12})", safe_url, re.I)
+    if m:
+        gh_slug, gh_id = m.group(1).lower(), m.group(2)
+    else:
+        if qs.get("gh_jid") and re.fullmatch(r"\d{4,12}", qs["gh_jid"][0]):
+            gh_id = qs["gh_jid"][0]
+        else:
+            m2 = re.search(r"/(\d{5,12})(?:/|$)", path)
+            if m2:
+                gh_id = m2.group(1)
+        if gh_id:
+            stem = _domain_company(host).lower().replace(" ", "")
+            if SLUG_RE.fullmatch(stem):
+                gh_slug = stem
+
+    with httpx.Client(timeout=httpx.Timeout(8.0, read=12.0), headers={"User-Agent": "SageOS/0.40"}) as client:
+        if gh_slug and gh_id:
+            try:
+                r = client.get(f"https://boards-api.greenhouse.io/v1/boards/{gh_slug}/jobs/{gh_id}", params={"questions": "true"})
+                if r.status_code == 200:
+                    d = r.json()
+                    questions: list[dict[str, Any]] = []
+                    for q in (d.get("questions") or []):
+                        lbl = re.sub(r"\s+", " ", str(q.get("label") or "")).strip()
+                        if not lbl or _EEO_RE.search(lbl):
+                            continue
+                        f_list = q.get("fields") or []
+                        ftype = str(f_list[0].get("type") or "input_text") if f_list else "input_text"
+                        if ftype == "input_file":
+                            continue
+                        opts = [str(v.get("label") or "") for v in (f_list[0].get("values") or []) if v.get("label")][:12] if f_list else []
+                        questions.append({
+                            "label": lbl[:280],
+                            "required": bool(q.get("required")),
+                            "type": ftype,
+                            "options": opts,
+                        })
+                    return {
+                        "company": _domain_company(host) if "greenhouse.io" not in host else gh_slug.replace("-", " ").title(),
+                        "role": str(d.get("title") or "Open Role").strip(),
+                        "location": str((d.get("location") or {}).get("name") or ""),
+                        "url": safe_url,
+                        "source": f"greenhouse:{gh_slug}:{gh_id}",
+                        "description": _html_to_text(str(d.get("content") or ""))[:2600],
+                        "questions": questions[:25],
+                        "resolved": True,
+                    }
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 2. Detect Lever direct job URL: jobs.lever.co/<slug>/<uuid>
+        lm = re.search(r"jobs\.lever\.co/([a-z0-9_-]+)/([a-f0-9-]{8,64})", safe_url, re.I)
+        if lm and SLUG_RE.fullmatch(lm.group(1)):
+            try:
+                slug, jid = lm.group(1).lower(), lm.group(2)
+                r = client.get(f"https://api.lever.co/v0/postings/{slug}/{jid}")
+                if r.status_code == 200:
+                    d = r.json()
+                    return {
+                        "company": slug.replace("-", " ").title(),
+                        "role": str(d.get("text") or "Open Role").strip(),
+                        "location": str((d.get("categories") or {}).get("location") or ""),
+                        "url": safe_url,
+                        "source": f"lever:{slug}:{jid}",
+                        "description": _html_to_text(str(d.get("descriptionPlain") or d.get("description") or ""))[:2600],
+                        "questions": [],
+                        "resolved": True,
+                    }
+            except Exception:  # noqa: BLE001
+                pass
+
+    # 3. Clean fallback for any other public career URL
+    segs = [s for s in path.split("/") if s and not re.fullmatch(r"\d+", s) and s.lower() not in ("careers", "jobs", "apply", "job", "en-us")]
+    role_guess = segs[-1].replace("-", " ").replace("_", " ").title()[:100] if segs else "Application Role"
+    return {
+        "company": _domain_company(host),
+        "role": role_guess,
+        "location": "",
+        "url": safe_url,
+        "source": "direct_url",
+        "description": f"{_domain_company(host)} — {role_guess} ({safe_url})",
+        "questions": [],
+        "resolved": False,
+    }
+
+
 class SwarmEngine:
     """Manages Personal Agents, Task Swarms, run history, and Job Application Inbox approvals."""
 
@@ -911,9 +1027,50 @@ class SwarmEngine:
             await asyncio.to_thread(self._update_run, rid, status="failed", steps_json=json.dumps(steps), error=str(exc)[:500])
             self.publish()
 
+    def _load_attached_docs(self, doc_refs: list[dict]) -> tuple[str, str | None]:
+        """Read full extracted text of explicitly attached Bookshelf/Sources files (resume, transcript, recommendation letter).
+        Also returns the local disk path of the first resume-like file for automatic browser PDF attach."""
+        sources = getattr(self.hub, "sources", None)
+        if not sources or not doc_refs:
+            return "", None
+        parts: list[str] = []
+        resume_disk: str | None = None
+        budget = 16_000
+        for ref in doc_refs[:8]:
+            if not isinstance(ref, dict):
+                continue
+            src = str(ref.get("source") or "").strip()
+            rel = str(ref.get("path") or "").strip()
+            if not src or not rel:
+                continue
+            if resume_disk is None and re.search(r"resume|\bcv\b", Path(rel).name, re.I):
+                try:
+                    p = sources.file_path(src, rel)
+                    if p.is_file():
+                        resume_disk = str(p)
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                txt = sources.full_text(src, rel)
+                if not txt:
+                    doc = sources.read(src, rel, 0, 8000)
+                    txt = (doc or {}).get("text") if isinstance(doc, dict) else ""
+                txt = (txt or "").strip()
+                if txt and budget > 400:
+                    take = min(len(txt), min(7000, budget))
+                    parts.append(f"=== Attached Document: {Path(rel).name} ({src}/{rel}) ===\n{txt[:take]}")
+                    budget -= take
+            except Exception:  # noqa: BLE001
+                continue
+        return "\n\n".join(parts), resume_disk
+
     async def _run_internship_swarm(self, rid: str, sw: dict, steps: list[dict], run_input: dict, provider, model: str) -> dict:
         cfg = sw.get("config") or {}
-        goal = str(run_input.get("goal") or "Find 2027 summer internships I qualify for at major companies and prepare filled-out applications.").strip()
+        job_url = str(run_input.get("job_url") or "").strip()
+        goal = str(run_input.get("goal") or (
+            f"Draft a complete, accurate application for {job_url} using my attached documents." if job_url
+            else "Find 2027 summer internships I qualify for at major companies and prepare filled-out applications."
+        )).strip()
         kw_raw = str(run_input.get("keywords") or cfg.get("keywords") or "2027, summer, intern, finance, analyst")
         keywords = [k.strip() for k in re.split(r"[,\n]+", kw_raw) if k.strip()]
         boards = run_input.get("boards")
@@ -923,6 +1080,7 @@ class SwarmEngine:
             boards = list(cfg.get("boards") or [f"{b['ats']}:{b['slug']}" for b in DEFAULT_ATS_BOARDS[:8]])
         manual_jobs = parse_manual_jobs(str(run_input.get("manual_jobs") or ""))
         max_apps = max(1, min(int(run_input.get("max_apps") or cfg.get("max_apps") or 3), 8))
+        doc_refs = run_input.get("doc_refs") if isinstance(run_input.get("doc_refs"), list) else []
 
         # Step 1: Candidate Profile Agent
         s0 = steps[0]
@@ -931,22 +1089,28 @@ class SwarmEngine:
         self.publish()
 
         saved_prof = await asyncio.to_thread(self.get_profile)
+        attached_text, detected_resume = await asyncio.to_thread(self._load_attached_docs, doc_refs)
+        if detected_resume and not saved_prof.get("resume_path"):
+            saved_prof = await asyncio.to_thread(self.save_profile, {"resume_path": detected_resume})
         saved_nonempty = {k: v for k, v in saved_prof.items() if v}
         skill_ids = list(run_input.get("skill_ids") or cfg.get("skill_ids") or [])
         skills_ctx = await asyncio.to_thread(self._load_skills_context, skill_ids)
-        materials = await asyncio.to_thread(
-            self._gather_materials, ["resume", "transcript", "cv", "gpa", "education", "experience", goal]
+        searched_materials = await asyncio.to_thread(
+            self._gather_materials, ["resume", "transcript", "recommendation", "reference", "letter", "cv", "gpa", "education", "experience", goal]
         )
+        materials = (attached_text + ("\n\n" + searched_materials if searched_materials else "")).strip()
         profile_prompt = (
             f"Goal: {goal}\n\n"
             + (f"Saved Candidate Profile (treat as verified ground truth):\n{json.dumps(saved_nonempty, indent=2)}\n\n" if saved_nonempty else "")
             + (f"Attached Drive / Bookshelf Agent Skills:\n{skills_ctx}\n\n" if skills_ctx else "")
-            + f"Candidate documents from Bookshelf/Sources:\n{materials or '(No resume/transcript files indexed yet — note what is missing cleanly.)'}\n\n"
+            + f"Candidate documents (Resume, Transcript, Recommendation Letters, Bookshelf):\n{materials[:15000] or '(No resume/transcript files indexed yet — note what is missing cleanly.)'}\n\n"
             "Return ONLY a JSON object with keys: full_name, email, phone, university, major, gpa, graduation, location_pref, "
-            "linkedin, portfolio, work_authorization, target_roles (list), key_skills (list), coursework (list), "
-            "highlights (list of 3-5 factual achievements), missing_materials (list of any missing docs like resume or transcript)."
+            "linkedin, portfolio, work_authorization, current_or_previous_employer, target_roles (list), key_skills (list), "
+            "coursework (list), projects (list of 2-4 concrete projects with data/tools/impact), "
+            "recommendation_highlights (list of strengths/quotes from any recommendation letter), "
+            "highlights (list of 3-5 factual achievements), missing_materials (list of any missing docs)."
         )
-        prof_text, prof_think = await self._complete(provider, model, sw["agents"][0]["prompt"], profile_prompt, max_tokens=1100)
+        prof_text, prof_think = await self._complete(provider, model, sw["agents"][0]["prompt"], profile_prompt, max_tokens=1400)
         profile = _extract_json(prof_text)
         if not isinstance(profile, dict):
             profile = {"summary": prof_text[:1500]}
@@ -964,56 +1128,83 @@ class SwarmEngine:
         await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
         self.publish()
 
-        # Step 2: Role Scout Agent
+        # Step 2: Role Scout / Direct Job URL Inspector Agent
         s1 = steps[1]
         s1["status"], s1["started"] = "running", time.time()
         await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
         self.publish()
 
-        fetched = await asyncio.to_thread(fetch_ats_jobs, boards, keywords, 24) if not run_input.get("offline_only") else []
-        candidates = manual_jobs + fetched
-        if not candidates:
-            s1["output"] = "No matching live ATS roles or pasted postings found. Add company boards (e.g. greenhouse:stripe or workday:blackrock:wd1:BlackRock_Professional) or paste target job postings."
-            s1["status"], s1["finished"] = "done", time.time()
-            steps[2]["status"] = "skipped"
-            return {"profile": profile, "scouted": 0, "applications": []}
-
-        compact_jobs = [
-            {"idx": i, "company": j["company"], "role": j["role"], "location": j["location"], "url": j["url"], "snippet": j["description"][:350]}
-            for i, j in enumerate(candidates[:18])
-        ]
-        scout_prompt = (
-            f"Candidate profile:\n{json.dumps(profile, indent=2)}\n\n"
-            + (f"Attached Skills:\n{skills_ctx[:3000]}\n\n" if skills_ctx else "")
-            + f"Target goal: {goal}\n"
-            f"Open postings ({len(compact_jobs)}):\n{json.dumps(compact_jobs, indent=2)}\n\n"
-            f"Pick up to {max_apps} roles the candidate best qualifies for. Return ONLY a JSON array of objects: "
-            '[{"idx": 0, "fit_score": 88, "fit_reason": "one concise sentence citing candidate fit"}]'
-        )
-        scout_text, scout_think = await self._complete(provider, model, sw["agents"][1]["prompt"], scout_prompt, max_tokens=900)
-        picked = _extract_json(scout_text)
         selected: list[tuple[dict, int, str]] = []
-        if isinstance(picked, list):
-            for item in picked[:max_apps]:
-                if not isinstance(item, dict):
-                    continue
-                idx = item.get("idx")
-                if isinstance(idx, int) and 0 <= idx < len(compact_jobs):
-                    score = max(0, min(100, int(item.get("fit_score") or 75)))
-                    reason = str(item.get("fit_reason") or "Matches candidate background and target criteria.")[:240]
-                    selected.append((candidates[idx], score, reason))
-        if not selected:
-            # Deterministic fallback to top pre-scored roles if a small local model returned non-JSON.
-            for j in candidates[:max_apps]:
-                selected.append((j, 75, "Matched target internship keywords."))
+        scout_think = ""
+        candidates: list[dict] = []
+        if job_url:
+            resolved_job = await asyncio.to_thread(resolve_job_url, job_url)
+            candidates = [resolved_job]
+            selected = [(resolved_job, 95, f"Direct target application ({len(resolved_job.get('questions') or [])} form questions detected).")]
+            q_preview = "\n".join(f"  - {q['label']}{' (required)' if q.get('required') else ''}" for q in (resolved_job.get("questions") or [])[:12])
+            s1["output"] = (
+                f"Resolved direct application link:\n"
+                f"- {resolved_job['company']} — {resolved_job['role']}"
+                + (f" ({resolved_job['location']})" if resolved_job.get("location") else "")
+                + f"\n- Detected {len(resolved_job.get('questions') or [])} form questions"
+                + (f":\n{q_preview}" if q_preview else " (standard application fields + cover letter).")
+            )
+            s1["status"], s1["finished"] = "done", time.time()
+            await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+            self.publish()
+        else:
+            fetched = await asyncio.to_thread(fetch_ats_jobs, boards, keywords, 24) if not run_input.get("offline_only") else []
+            # Resolve any bare URLs pasted into manual_jobs too
+            enriched_manual: list[dict] = []
+            for mj in manual_jobs:
+                if mj.get("url") and mj.get("company") == "Target Company":
+                    try:
+                        enriched_manual.append(await asyncio.to_thread(resolve_job_url, mj["url"]))
+                        continue
+                    except Exception:  # noqa: BLE001
+                        pass
+                enriched_manual.append(mj)
+            candidates = enriched_manual + fetched
+            if not candidates:
+                s1["output"] = "No matching live ATS roles or pasted postings found. Paste a direct job link or add company boards."
+                s1["status"], s1["finished"] = "done", time.time()
+                steps[2]["status"] = "skipped"
+                return {"profile": profile, "scouted": 0, "applications": []}
 
-        s1["thinking"] = scout_think
-        s1["output"] = f"Scouted {len(candidates)} postings; selected {len(selected)} qualifying role(s):\n" + "\n".join(
-            f"- {j['company']} — {j['role']} ({sc}/100): {rs}" for j, sc, rs in selected
-        )
-        s1["status"], s1["finished"] = "done", time.time()
-        await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
-        self.publish()
+            compact_jobs = [
+                {"idx": i, "company": j["company"], "role": j["role"], "location": j["location"], "url": j["url"], "snippet": j["description"][:350]}
+                for i, j in enumerate(candidates[:18])
+            ]
+            scout_prompt = (
+                f"Candidate profile:\n{json.dumps(profile, indent=2)}\n\n"
+                + (f"Attached Skills:\n{skills_ctx[:3000]}\n\n" if skills_ctx else "")
+                + f"Target goal: {goal}\n"
+                f"Open postings ({len(compact_jobs)}):\n{json.dumps(compact_jobs, indent=2)}\n\n"
+                f"Pick up to {max_apps} roles the candidate best qualifies for. Return ONLY a JSON array of objects: "
+                '[{"idx": 0, "fit_score": 88, "fit_reason": "one concise sentence citing candidate fit"}]'
+            )
+            scout_text, scout_think = await self._complete(provider, model, sw["agents"][1]["prompt"], scout_prompt, max_tokens=900)
+            picked = _extract_json(scout_text)
+            if isinstance(picked, list):
+                for item in picked[:max_apps]:
+                    if not isinstance(item, dict):
+                        continue
+                    idx = item.get("idx")
+                    if isinstance(idx, int) and 0 <= idx < len(compact_jobs):
+                        score = max(0, min(100, int(item.get("fit_score") or 75)))
+                        reason = str(item.get("fit_reason") or "Matches candidate background and target criteria.")[:240]
+                        selected.append((candidates[idx], score, reason))
+            if not selected:
+                for j in candidates[:max_apps]:
+                    selected.append((j, 75, "Matched target internship keywords."))
+
+            s1["thinking"] = scout_think
+            s1["output"] = f"Scouted {len(candidates)} postings; selected {len(selected)} qualifying role(s):\n" + "\n".join(
+                f"- {j['company']} — {j['role']} ({sc}/100): {rs}" for j, sc, rs in selected
+            )
+            s1["status"], s1["finished"] = "done", time.time()
+            await asyncio.to_thread(self._update_run, rid, steps_json=json.dumps(steps))
+            self.publish()
 
         # Step 3: Application Drafter Agent -> Inbox approval cards
         s2 = steps[2]
@@ -1024,19 +1215,38 @@ class SwarmEngine:
         created_apps: list[dict] = []
         draft_thoughts: list[str] = []
         for job, fit_score, fit_reason in selected:
+            questions = job.get("questions") or []
+            if questions:
+                q_lines = "\n".join(
+                    f"- {q['label']}"
+                    + (" [REQUIRED]" if q.get("required") else "")
+                    + (f" (options: {', '.join(q['options'][:6])})" if q.get("options") else "")
+                    for q in questions[:20]
+                )
+                fields_instruction = (
+                    "This application has the following EXACT form questions — include EVERY one of them as a key in "
+                    '"fields" using the exact question label, answered accurately from the candidate profile & attached documents '
+                    '(use "[Confirm]" only if a required personal detail is genuinely missing):\n'
+                    f"{q_lines}\n"
+                )
+            else:
+                fields_instruction = (
+                    'Include these keys in "fields": "Full Name", "Email", "Phone", "LinkedIn", "University", '
+                    '"Major", "GPA", "Expected Graduation", "Location", "Work Authorization", '
+                    '"Relevant Coursework", "Why This Company".\n'
+                )
+
             draft_prompt = (
                 f"Candidate profile:\n{json.dumps(profile, indent=2)}\n\n"
-                + (f"Attached Drive / Bookshelf Skills:\n{skills_ctx[:3500]}\n\n" if skills_ctx else "")
+                + (f"Attached Candidate Documents (Resume / Transcript / Recommendation Letter):\n{attached_text[:8000]}\n\n" if attached_text else "")
+                + (f"Attached Drive / Bookshelf Skills:\n{skills_ctx[:3000]}\n\n" if skills_ctx else "")
                 + f"Target Role:\nCompany: {job['company']}\nRole: {job['role']}\nLocation: {job['location']}\n"
-                f"URL: {job['url']}\nDescription: {job['description'][:1200]}\n\n"
-                "Draft a complete, honest application packet grounded ONLY in the candidate profile (use '[Confirm]' for any missing personal field). "
-                "Return ONLY a JSON object with keys:\n"
-                '  "fields": {"Full Name": "...", "Email": "...", "Phone": "...", "LinkedIn": "...", "University": "...", '
-                '"Major": "...", "GPA": "...", "Expected Graduation": "...", "Location": "...", "Work Authorization": "...", '
-                '"Relevant Coursework": "...", "Why This Company": "..."},\n'
-                '  "cover_letter": "concise 2-3 paragraph tailored cover letter"'
+                f"URL: {job['url']}\nDescription: {job['description'][:1800]}\n\n"
+                "Draft a complete, honest application packet grounded ONLY in the candidate's real documents and profile (never invent projects, metrics, or credentials). "
+                + fields_instruction
+                + 'Return ONLY a JSON object with keys:\n  "fields": { ... },\n  "cover_letter": "concise 2-3 paragraph tailored cover letter"'
             )
-            d_text, d_think = await self._complete(provider, model, sw["agents"][2]["prompt"], draft_prompt, max_tokens=1300)
+            d_text, d_think = await self._complete(provider, model, sw["agents"][2]["prompt"], draft_prompt, max_tokens=2000)
             if d_think:
                 draft_thoughts.append(f"[{job['company']}] {d_think}")
             parsed = _extract_json(d_text)

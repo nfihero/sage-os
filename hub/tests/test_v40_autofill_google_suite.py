@@ -196,3 +196,64 @@ def test_profile_drive_skills_and_approval_gated_autofill(tmp_path, monkeypatch)
         af = client.post("/api/swarms/applications/app_pending/autofill", headers=H)
         assert af.status_code == 200 and af.json()["browser"] == "Google Chrome"
         assert called["fields"]["Full Name"] == "Alex Rivera" and called["fields"]["Email"] == "alex@example.edu"
+
+
+def test_claude_default_workspace_never_fails_on_missing_hermes_folder(tmp_path):
+    """Fresh Macs/PCs without ~/hermes-workspace can start a Claude Code chat immediately (v0.40.1)."""
+    cfg = Config(data_dir=tmp_path / "fresh_data", hermes_home=tmp_path / "no_hermes", claude_enabled=True)
+    assert all("hermes-workspace" not in w or Path(w).is_dir() for w in cfg.claude_workspaces)
+    app = create_app(cfg, start_adapters=False)
+    with TestClient(app, base_url="http://127.0.0.1:8787"):
+        hub = app.state.hub
+        row = hub.agents["claude"].create("First Claude chat", None, None)
+        assert row["cwd"] and Path(row["cwd"]).is_dir()
+
+
+def test_sources_files_listing_and_direct_job_url_inspector(tmp_path, monkeypatch):
+    app, client = _make_app(tmp_path)
+    with client:
+        # Upload a resume and recommendation letter -> visible immediately in /api/sources/files and total_files
+        r1 = client.post("/api/bookshelf/files?name=Resume.txt", content=b"Alex Rivera\nBS Finance\nBuilt SQL pipeline", headers=H)
+        r2 = client.post("/api/bookshelf/files?name=Recommendation_Letter.txt", content=b"Strongly recommend Alex for data analytics.", headers=H)
+        assert r1.status_code == 200 and r2.status_code == 200
+        files = client.get("/api/sources/files").json()["files"]
+        names = {f["title"] for f in files}
+        assert "Resume.txt" in names and "Recommendation_Letter.txt" in names
+        assert client.get("/api/sources").json()["total_files"] >= 2
+
+        # _load_attached_docs reads full text and auto-detects resume path
+        hub = app.state.hub
+        txt, res_path = hub.swarms._load_attached_docs([
+            {"source": "library", "path": "Resume.txt"},
+            {"source": "library", "path": "Recommendation_Letter.txt"},
+        ])
+        assert "Built SQL pipeline" in txt and "Strongly recommend Alex" in txt
+        assert res_path and res_path.endswith("Resume.txt")
+
+        # Inspect direct Stripe job URL -> resolves Greenhouse job 8194291 + custom questions, excluding EEO
+        from sage_os_hub import swarms as swarms_mod
+
+        def mock_gh(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/v1/boards/stripe/jobs/8194291":
+                return httpx.Response(200, json={
+                    "title": "Data Analyst, Intern",
+                    "location": {"name": "New York, Seattle"},
+                    "content": "<p>Analyze payments data using SQL and Python.</p>",
+                    "questions": [
+                        {"label": "When do you expect to complete your degree?", "required": True, "fields": [{"type": "input_text"}]},
+                        {"label": "Tell us about a past data-related project", "required": True, "fields": [{"type": "textarea"}]},
+                        {"label": "Gender identity", "required": False, "fields": [{"type": "multi_value_single_select"}]},
+                    ],
+                })
+            return httpx.Response(404)
+
+        real_client = httpx.Client
+        monkeypatch.setattr(swarms_mod.httpx, "Client", lambda **kw: real_client(**{**kw, "transport": httpx.MockTransport(mock_gh)}))
+        insp = client.post("/api/swarms/inspect-job", json={"url": "https://stripe.com/careers/apply/data-analyst-intern/8194291"}, headers=H)
+        assert insp.status_code == 200
+        j = insp.json()
+        assert j["company"] == "Stripe" and j["role"] == "Data Analyst, Intern" and j["resolved"] is True
+        labels = [q["label"] for q in j["questions"]]
+        assert "Tell us about a past data-related project" in labels
+        assert "Gender identity" not in labels
+

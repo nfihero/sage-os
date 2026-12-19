@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { get, post } from "../api";
-import type { AI, JobApplication, Panels, SwarmDef, SwarmRun, SwarmsPanel } from "../types";
+import type { AI, JobApplication, Panels, SourceFile, SwarmDef, SwarmRun, SwarmsPanel } from "../types";
 import { ago, shortModel, useNow } from "../util";
+import AddDocs from "./AddDocs";
 import { Num } from "./Readout";
 
 const SOLID = { background: "var(--color-cyan)", color: "var(--color-void)" };
@@ -23,8 +24,14 @@ const STATUS_TONE: Record<string, string> = {
   rejected: "red",
 };
 
-/** Personal Agents & Task Swarms Studio (D55): create/run structured multi-agent swarms
- *  (flagship: 2027 Internship Scout & Applier) with live IDE step lanes and an Application Tracker. */
+type InspectedJob = {
+  company: string; role: string; location: string; url: string;
+  questions: { label: string; required: boolean; type: string }[];
+  resolved: boolean;
+};
+
+/** Personal Agents & Task Swarms Studio (D55, D56): apply directly to a single job URL or run structured
+ *  multi-agent swarms with live IDE step lanes, inline document attach, and an Application Tracker. */
 export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
   panels: Panels; onClose: () => void; onModels: () => void; onOpenNote?: (ref: string) => void;
 }) {
@@ -41,7 +48,15 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
   const [ais, setAis] = useState<AI[]>([]);
   const [pickedKey, setPickedKey] = useState<string>("");
 
-  // Run input state
+  // Run input state (defaults to single-link mode for zero clutter!)
+  const [applyMode, setApplyMode] = useState<"single" | "scout">("single");
+  const [jobUrl, setJobUrl] = useState("");
+  const [inspectingJob, setInspectingJob] = useState(false);
+  const [inspectedJob, setInspectedJob] = useState<InspectedJob | null>(null);
+  const [sourceFiles, setSourceFiles] = useState<SourceFile[]>([]);
+  const [selectedDocKeys, setSelectedDocKeys] = useState<string[]>([]);
+  const [docsInit, setDocsInit] = useState(false);
+
   const [goal, setGoal] = useState("Find 2027 summer finance & analyst internships I qualify for at Fortune 500 & top tech companies.");
   const [keywords, setKeywords] = useState("2027, summer, intern, finance, analyst, corporate, investment");
   const [boardsText, setBoardsText] = useState(
@@ -83,9 +98,22 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
   const browser = data?.browser;
 
   const refresh = () => get<SwarmsPanel>("/api/swarms").then(setFetched).catch(() => {});
+  const loadSourceFiles = () => get<{ files: SourceFile[] }>("/api/sources/files").then((r) => {
+    const list = r.files ?? [];
+    setSourceFiles(list);
+    if (!docsInit && list.length > 0) {
+      const auto = list
+        .filter((f) => /resume|transcript|recommend|reference|letter|\bcv\b/i.test(f.title))
+        .slice(0, 6)
+        .map((f) => `${f.source}:${f.path}`);
+      if (auto.length) setSelectedDocKeys(auto);
+      setDocsInit(true);
+    }
+  }).catch(() => {});
 
   useEffect(() => {
     refresh();
+    loadSourceFiles();
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
@@ -135,17 +163,43 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
   const toggleSkill = (sid: string) => setSelectedSkills((prev) =>
     prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]
   );
+  const toggleDoc = (key: string) => setSelectedDocKeys((prev) =>
+    prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]
+  );
+
+  const inspectLink = async () => {
+    const u = jobUrl.trim();
+    if (!u) return;
+    setInspectingJob(true); setErr(null); setInspectedJob(null);
+    try {
+      const info = await post<InspectedJob>("/api/swarms/inspect-job", { url: u });
+      setInspectedJob(info);
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setInspectingJob(false);
+  };
 
   const startRun = async () => {
     if (!activeSwarm) return;
     if (!pickedAi) {
-      setErr("Pick a local or cloud model above before launching this swarm.");
+      setErr("Pick a local or cloud model below before launching.");
+      return;
+    }
+    if (activeSwarm.template === "internship_scout" && applyMode === "single" && !jobUrl.trim()) {
+      setErr("Paste a job application link first (e.g. https://stripe.com/careers/apply/...), or switch to Scout Multiple Boards.");
       return;
     }
     setRunning(true); setErr(null); setNotice(null);
     try {
+      const doc_refs = selectedDocKeys.map((k) => {
+        const i = k.indexOf(":");
+        return { source: k.slice(0, i), path: k.slice(i + 1) };
+      });
       const input = activeSwarm.template === "internship_scout"
-        ? { goal, keywords, boards: boardsText, manual_jobs: manualJobs, max_apps: maxApps, skill_ids: selectedSkills }
+        ? (applyMode === "single"
+            ? { job_url: jobUrl.trim(), doc_refs, skill_ids: selectedSkills }
+            : { goal, keywords, boards: boardsText, manual_jobs: manualJobs, max_apps: maxApps, doc_refs, skill_ids: selectedSkills })
         : { goal, skill_ids: selectedSkills };
       const r = await post<SwarmRun>(`/api/swarms/${encodeURIComponent(activeSwarm.id)}/run`, {
         provider: pickedAi.provider, model: pickedAi.model, input,
@@ -355,47 +409,130 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
 
                 {/* Task configuration */}
                 <div className="flex flex-col gap-3 border border-cyan/20 bg-void/40 p-3.5">
-                  <label className="flex flex-col gap-1">
-                    <span className="display text-[11px] tracking-[.14em] text-mute">TASK / GOAL</span>
-                    <textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={2}
-                      placeholder="Describe what you want this swarm to research, extract, or prepare…"
-                      className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
-                  </label>
-
-                  {activeSwarm.template === "internship_scout" && (
+                  {activeSwarm.template === "internship_scout" ? (
                     <>
-                      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_130px]">
-                        <label className="flex flex-col gap-1">
-                          <span className="display text-[11px] tracking-[.14em] text-mute">ROLE KEYWORDS</span>
-                          <input value={keywords} onChange={(e) => setKeywords(e.target.value)}
-                            className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-cyan" />
-                        </label>
-                        <label className="flex flex-col gap-1">
-                          <span className="display text-[11px] tracking-[.14em] text-mute">MAX APPS / RUN</span>
-                          <input type="number" min={1} max={8} value={maxApps} onChange={(e) => setMaxApps(Number(e.target.value) || 3)}
-                            className="font-mono border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-cyan" />
-                        </label>
+                      <div className="flex flex-wrap gap-1.5 border-b border-cyan/15 pb-2.5">
+                        <button type="button" className={`chip h-7 ${applyMode === "single" ? "" : "mute"}`}
+                          style={applyMode === "single" ? SOLID : undefined}
+                          onClick={() => { setApplyMode("single"); setErr(null); }}>
+                          APPLY TO ONE LINK
+                        </button>
+                        <button type="button" className={`chip h-7 ${applyMode === "scout" ? "" : "mute"}`}
+                          style={applyMode === "scout" ? SOLID : undefined}
+                          onClick={() => { setApplyMode("scout"); setErr(null); }}>
+                          SCOUT MULTIPLE BOARDS
+                        </button>
                       </div>
 
-                      <label className="flex flex-col gap-1">
-                        <span className="display text-[11px] tracking-[.14em] text-mute">PUBLIC ATS BOARDS (WORKDAY / GREENHOUSE / LEVER / ASHBY)</span>
-                        <input value={boardsText} onChange={(e) => setBoardsText(e.target.value)}
-                          placeholder="workday:blackrock:wd1:BlackRock_Professional, greenhouse:stripe, lever:palantir"
-                          className="font-mono border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-cyan" />
-                        <span className="copy text-[11px] text-mute">
-                          Reads public career-board JSON APIs (Workday, Greenhouse, Lever, Ashby). Fill out your{" "}
-                          <button type="button" className="text-cyan underline" onClick={() => setView("profile")}>Candidate Profile &amp; Resume path</button>{" "}
-                          so browser auto-fill populates real details instead of placeholders.
-                        </span>
-                      </label>
+                      {applyMode === "single" ? (
+                        <div className="flex flex-col gap-2">
+                          <span className="display text-[11px] tracking-[.14em] text-cyan/85">1 · PASTE JOB APPLICATION LINK</span>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              value={jobUrl}
+                              onChange={(e) => { setJobUrl(e.target.value); setInspectedJob(null); }}
+                              placeholder="https://stripe.com/careers/apply/data-analyst-intern/8194291"
+                              className="font-mono min-w-[260px] flex-1 border border-cyan/35 bg-void/90 px-2.5 py-1.5 text-[12.5px] text-ink outline-none placeholder:text-mute/60 focus:border-cyan"
+                            />
+                            <button type="button" className="chip h-8 px-3" disabled={inspectingJob || !jobUrl.trim()} onClick={inspectLink}>
+                              {inspectingJob ? "CHECKING…" : "INSPECT LINK"}
+                            </button>
+                          </div>
+                          {inspectedJob && (
+                            <div className="border border-cyan/35 bg-cyan/[.05] px-3 py-2 text-[12px]">
+                              <div className="display text-[13px] text-ink">
+                                {inspectedJob.company} — {inspectedJob.role}
+                                {inspectedJob.location ? <span className="text-mute"> · {inspectedJob.location}</span> : null}
+                              </div>
+                              <div className="copy mt-0.5 text-[11.5px] text-cyan">
+                                {inspectedJob.questions.length > 0
+                                  ? `✓ Detected ${inspectedJob.questions.length} exact application questions (drafts tailored answers for every question).`
+                                  : "✓ Link ready — will draft standard application fields + tailored cover letter."}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <label className="flex flex-col gap-1">
+                            <span className="display text-[11px] tracking-[.14em] text-mute">TASK / GOAL</span>
+                            <textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={2}
+                              placeholder="Describe the roles you want to scout…"
+                              className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
+                          </label>
+                          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_130px]">
+                            <label className="flex flex-col gap-1">
+                              <span className="display text-[11px] tracking-[.14em] text-mute">ROLE KEYWORDS</span>
+                              <input value={keywords} onChange={(e) => setKeywords(e.target.value)}
+                                className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-cyan" />
+                            </label>
+                            <label className="flex flex-col gap-1">
+                              <span className="display text-[11px] tracking-[.14em] text-mute">MAX APPS / RUN</span>
+                              <input type="number" min={1} max={8} value={maxApps} onChange={(e) => setMaxApps(Number(e.target.value) || 3)}
+                                className="font-mono border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-cyan" />
+                            </label>
+                          </div>
+                          <label className="flex flex-col gap-1">
+                            <span className="display text-[11px] tracking-[.14em] text-mute">PUBLIC ATS BOARDS (WORKDAY / GREENHOUSE / LEVER / ASHBY)</span>
+                            <input value={boardsText} onChange={(e) => setBoardsText(e.target.value)}
+                              placeholder="workday:blackrock:wd1:BlackRock_Professional, greenhouse:stripe, lever:palantir"
+                              className="font-mono border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-cyan" />
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <span className="display text-[11px] tracking-[.14em] text-mute">EXTRA ROLES (OPTIONAL · ONE PER LINE)</span>
+                            <textarea value={manualJobs} onChange={(e) => setManualJobs(e.target.value)} rows={2}
+                              placeholder="Goldman Sachs | 2027 Summer Finance Analyst | https://..."
+                              className="font-mono border border-cyan/25 bg-void/90 px-2.5 py-1.5 text-[11.5px] text-ink outline-none placeholder:text-mute focus:border-cyan" />
+                          </label>
+                        </>
+                      )}
 
-                      <label className="flex flex-col gap-1">
-                        <span className="display text-[11px] tracking-[.14em] text-mute">OR PASTE SPECIFIC FORTUNE 500 ROLES (OPTIONAL · ONE PER LINE)</span>
-                        <textarea value={manualJobs} onChange={(e) => setManualJobs(e.target.value)} rows={2}
-                          placeholder="Goldman Sachs | 2027 Summer Finance Analyst | https://... | Corporate treasury & valuation"
-                          className="font-mono border border-cyan/25 bg-void/90 px-2.5 py-1.5 text-[11.5px] text-ink outline-none placeholder:text-mute focus:border-cyan" />
-                      </label>
+                      {/* Inline document drop + picker (no hopping back to Bookshelf -> Sources!) */}
+                      <div className="flex flex-col gap-2 border-t border-cyan/15 pt-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="display text-[11px] tracking-[.14em] text-cyan/85">
+                            2 · YOUR MATERIALS (RESUME, TRANSCRIPT, RECOMMENDATION LETTER)
+                          </span>
+                          <button type="button" className="ml-auto text-[11px] text-cyan underline" onClick={() => setView("profile")}>
+                            Edit contact details / browser
+                          </button>
+                        </div>
+                        <AddDocs
+                          compact
+                          hideQuickBrief
+                          onUploaded={(added) => {
+                            const keys = added.map((d) => `${d.source}:${d.path}`);
+                            setSelectedDocKeys((prev) => [...new Set([...prev, ...keys])]);
+                            loadSourceFiles();
+                            setTimeout(loadSourceFiles, 1000);
+                          }}
+                        />
+                        {sourceFiles.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {sourceFiles.slice(0, 24).map((f) => {
+                              const k = `${f.source}:${f.path}`;
+                              const on = selectedDocKeys.includes(k);
+                              return (
+                                <button key={k} type="button" onClick={() => toggleDoc(k)} title={`${f.source}/${f.path}`}
+                                  className={`chip h-7 ${on ? "" : "mute"}`}>
+                                  {on ? "✓ " : "+ "}{f.title}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <span className="copy text-[11px] text-mute">
+                          Selected files ({selectedDocKeys.length}) are read in full by the agent and saved in your Bookshelf. A resume PDF is auto-attached during browser auto-fill.
+                        </span>
+                      </div>
                     </>
+                  ) : (
+                    <label className="flex flex-col gap-1">
+                      <span className="display text-[11px] tracking-[.14em] text-mute">TASK / GOAL</span>
+                      <textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={2}
+                        placeholder="Describe what you want this swarm to research, extract, or prepare…"
+                        className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
+                    </label>
                   )}
 
                   {/* Drive & Bookshelf Agent Skills */}
@@ -419,7 +556,9 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
 
                   {/* Explicit local-first model picker */}
                   <div className="flex flex-col gap-1.5 border-t border-cyan/15 pt-2.5">
-                    <span className="display text-[11px] tracking-[.14em] text-mute">MODEL FOR THIS SWARM</span>
+                    <span className="display text-[11px] tracking-[.14em] text-mute">
+                      {activeSwarm.template === "internship_scout" ? "3 · MODEL FOR THIS APPLICATION" : "MODEL FOR THIS SWARM"}
+                    </span>
                     <div className="flex flex-wrap items-center gap-2">
                       <select value={pickedKey} onChange={(e) => { setPickedKey(e.target.value); setErr(null); }}
                         aria-label="Model for this swarm"
@@ -451,7 +590,11 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
 
                 <div className="flex flex-wrap items-center gap-3">
                   <button className="chip h-9 px-5 font-semibold" style={SOLID} disabled={running || !pickedAi} onClick={startRun}>
-                    {running ? "LAUNCHING SWARM…" : "DEPLOY & RUN SWARM →"}
+                    {running
+                      ? "DRAFTING…"
+                      : activeSwarm.template === "internship_scout" && applyMode === "single"
+                        ? "DRAFT APPLICATION →"
+                        : "DEPLOY & RUN SWARM →"}
                   </button>
                   <span className="copy text-[12px] text-mute">
                     Filled applications and notes always land in your <b>Inbox</b> first for approval.

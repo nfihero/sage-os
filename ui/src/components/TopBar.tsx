@@ -21,6 +21,9 @@ export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, on
   onBookshelf: () => void; onBrief: () => void; onSwarms?: () => void; onGuide: () => void; onModels: () => void; onConnect: () => void; onUsage: () => void; onReport: () => void;
 }) {
   const vault = hub.panels.vault;
+  const totalFiles = hub.panels.sources?.total_files
+    ?? (hub.panels.sources?.sources ?? []).reduce((n, s) => n + (s.files ?? 0), 0);
+  const shelfTotal = (vault?.count ?? 0) + totalFiles;
   const now = useNow(1000);
   const h = hub.panels.health;
   const failed = hub.smoke.filter((s) => !s.ok);
@@ -29,14 +32,14 @@ export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, on
   const hh = String(d.getHours()).padStart(2, "0"), mm = String(d.getMinutes()).padStart(2, "0"), ss = String(d.getSeconds()).padStart(2, "0");
   const claudeUsage = Object.keys(hub.panels.claude_usage ?? {}).length > 0;
   return (
-    <header className="relative z-30 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-cyan/25 bg-void/60 px-4 py-2 backdrop-blur">
+    <header className="relative z-30 flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-cyan/25 bg-void/60 px-4 py-2 backdrop-blur">
       <div className="flex items-center gap-4">
         <button onClick={onLogo} title="Replay boot sequence" className="display flex items-baseline gap-1.5 text-[17px] font-bold tracking-[.2em]">
           <span className="glow-cyan">SAGE</span><span className="glow-orange">//</span><span className="glow-cyan">OS</span>
         </button>
         {!compact && (
           <div className="readout flex items-baseline gap-2 border-l border-cyan/20 pl-4">
-            <span className="font-dot glow-cyan text-[30px] leading-none">{hh}<span className="opacity-60">:</span>{mm}<span className="opacity-60">:</span>{ss}</span>
+            <span className="font-dot glow-cyan text-[26px] leading-none">{hh}<span className="opacity-60">:</span>{mm}<span className="opacity-60">:</span>{ss}</span>
             <span className="text-[11px] tracking-[.18em] text-mute">{d.toLocaleDateString([], { month: "short", day: "2-digit" }).toUpperCase()}</span>
           </div>
         )}
@@ -59,22 +62,21 @@ export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, on
         })}
       </div>
 
-      <div className="ml-auto flex flex-wrap items-center gap-3">
-        {/* D51: local-AI-first tester surface — Quick Brief, Bookshelf, Inbox, Guide, Feedback; Cloud AIs & $ Usage
-            tuck into SETTINGS unless a cloud AI is actively connected. */}
+      <div className="ml-auto flex flex-wrap items-center gap-2.5">
+        {/* Clean core workspace actions: Summarize, Agents, Bookshelf (Files + Notes), Inbox, Settings */}
         <button className="chip" onClick={onBrief} data-testid="brief-open" data-tour="brief"
           title="Drop a document for a fast, cited Executive Brief, Study Guide or Financial summary">
           SUMMARIZE
         </button>
         {onSwarms && (
           <button className="chip" onClick={onSwarms} data-testid="swarms-open"
-            title="Deploy personal agents & task swarms (e.g. 2027 Internship Scout & Applier)">
+            title="Deploy personal agents & task swarms (apply to links, scout roles, research)">
             AGENTS
           </button>
         )}
         <button className="chip" onClick={onBookshelf} data-testid="bookshelf-open"
-          title={vault ? `Bookshelf: ${vault.count} notes${vault.problems ? `, ${vault.problems} with problems` : ""}` : "Bookshelf"}>
-          BOOKSHELF <span className="font-dot text-[15px] leading-none">{vault?.count ?? "–"}</span>
+          title={`Bookshelf: ${totalFiles} file${totalFiles === 1 ? "" : "s"} & ${vault?.count ?? 0} note${vault?.count === 1 ? "" : "s"}`}>
+          BOOKSHELF <span className="font-dot text-[15px] leading-none">{vault || hub.panels.sources ? shelfTotal : "–"}</span>
         </button>
         <span className={`chip ${inboxCount ? "amber pulse-amber" : "mute"}`} title="Things waiting for your OK">INBOX <span className="font-dot text-[15px] leading-none">{inboxCount}</span></span>
         {failed.length > 0 && <SmokeChip failed={failed} />}
@@ -91,10 +93,7 @@ export default function TopBar({ hub, inboxCount, compact, unseen, showUsage, on
           </button>
         )}
         <UpdateChip />
-        <button className="chip" onClick={onGuide} data-tour="guide" title="What Sage OS does, and a tour of the screen">? GUIDE</button>
-        <button className="chip mute" onClick={onReport} data-testid="report-open" title="Share feedback or report a problem; you see everything before it's sent">
-          {compact ? "FEEDBACK" : "FEEDBACK / REPORT"}</button>
-        <Settings theme={theme} game={game} onModels={onModels} onConnect={onConnect} onUsage={onUsage} onSafety={onSafety} />
+        <Settings theme={theme} game={game} onModels={onModels} onConnect={onConnect} onUsage={onUsage} onSafety={onSafety} onGuide={onGuide} onReport={onReport} />
         <span className="flex items-center" title={hub.connected ? "hub stream connected" : "reconnecting to hub"}>
           <span className={`light ${hub.connected ? "up" : "down"}`} />
         </span>
@@ -113,8 +112,8 @@ function gameSummary(g: HubState["panels"]["gamemode"]): Game {         // game 
 }
 
 /** Everything a newcomer doesn't need on the first day, one click away (O0, D51). */
-function Settings({ theme, game, onModels, onConnect, onUsage, onSafety }: {
-  theme: ThemeCtl; game: Game; onModels: () => void; onConnect: () => void; onUsage: () => void; onSafety: () => void;
+function Settings({ theme, game, onModels, onConnect, onUsage, onSafety, onGuide, onReport }: {
+  theme: ThemeCtl; game: Game; onModels: () => void; onConnect: () => void; onUsage: () => void; onSafety: () => void; onGuide: () => void; onReport: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -140,7 +139,7 @@ function Settings({ theme, game, onModels, onConnect, onUsage, onSafety }: {
             <span className="copy flex-1">Cloud AIs (optional) <span className="block text-[11px] text-mute">connect Gemini, ChatGPT, Claude or Ollama</span></span>
           </button>
           <button role="menuitem" className={row} onClick={() => { setOpen(false); onUsage(); }}>
-            <span className="copy flex-1">Usage & costs <span className="block text-[11px] text-mute">tokens, spend and price list</span></span>
+            <span className="copy flex-1">Usage &amp; costs <span className="block text-[11px] text-mute">tokens, spend and price list</span></span>
           </button>
           <div className="my-1 border-t border-cyan/15" />
           <label className={row}>
@@ -165,6 +164,12 @@ function Settings({ theme, game, onModels, onConnect, onUsage, onSafety }: {
             <span className="copy flex-1">Safety log <span className="block text-[11px] text-mute">what was checked or blocked</span></span>
           </button>
           <div className="my-1 border-t border-cyan/15" />
+          <button role="menuitem" className={row} onClick={() => { setOpen(false); onGuide(); }} data-tour="guide">
+            <span className="copy flex-1">Setup wizard &amp; tour <span className="block text-[11px] text-mute">walkthrough of features and accounts</span></span>
+          </button>
+          <button role="menuitem" className={row} onClick={() => { setOpen(false); onReport(); }} data-testid="report-open">
+            <span className="copy flex-1">Feedback / Report a bug <span className="block text-[11px] text-mute">privacy-safe diagnostic report</span></span>
+          </button>
           <CheckUpdatesRow className={row} onCloseMenu={() => setOpen(false)} />
         </div>
       )}

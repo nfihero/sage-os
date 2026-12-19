@@ -1,24 +1,31 @@
 import { useEffect, useMemo, useState } from "react";
 import { get, post } from "../api";
-import type { BriefJob, BuildResult, GoogleStatus, SourceCollection, SourceDoc, SourceHit, SourceInfo, SourcesPanel } from "../types";
+import type { BriefJob, BuildResult, GoogleStatus, SourceCollection, SourceDoc, SourceFile, SourceHit, SourceInfo, SourcesPanel } from "../types";
 import { ago, useNow } from "../util";
 import AddDocs from "./AddDocs";
 import { DigestStart } from "./Digests";
 import { QuickBriefAction } from "./QuickBrief";
 
-/** The source library (D15): read-only copies of chosen folders, searchable, citable, never edited. */
+/** The source library (D15, D56): drop files or connect Google Drive read-only — every uploaded file is listed immediately, searchable & citable. */
 export default function Sources({ panel, doc, onBrief }: {
   panel?: SourcesPanel; doc?: { source: string; path: string } | null; onBrief?: (job: BriefJob) => void;
 }) {
   const [fetched, setFetched] = useState<SourcesPanel | null>(null);
   const data = panel ?? fetched;
   const [q, setQ] = useState("");
+  const [files, setFiles] = useState<SourceFile[]>([]);
   const [hits, setHits] = useState<{ ms: number; results: SourceHit[] } | null>(null);
   // `doc`: a document to show on arrival, e.g. the one a note cites
   const [open, setOpen] = useState<SourceHit | null>(() => doc
     ? { source: doc.source, path: doc.path, title: doc.path.split("/").pop() ?? doc.path, snippet: "", score: 0 } : null);
 
-  useEffect(() => { if (!panel) get<SourcesPanel>("/api/sources").then(setFetched).catch(() => {}); }, []);
+  const loadFiles = () => get<{ files: SourceFile[] }>("/api/sources/files").then((r) => setFiles(r.files ?? [])).catch(() => {});
+
+  useEffect(() => {
+    if (!panel) get<SourcesPanel>("/api/sources").then(setFetched).catch(() => {});
+    loadFiles();
+  }, []);
+  useEffect(() => { loadFiles(); }, [data?.total_files, data?.sources]);
   useEffect(() => {
     if (!q.trim()) { setHits(null); return; }
     let alive = true;
@@ -31,18 +38,59 @@ export default function Sources({ panel, doc, onBrief }: {
   const sources = data?.sources ?? [];
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      <aside className={`flex min-h-0 flex-col border-cyan/20 md:w-[380px] md:shrink-0 md:border-r ${open ? "hidden md:flex" : "flex flex-1 md:flex-none"}`}>
+      <aside className={`flex min-h-0 flex-col border-cyan/20 md:w-[390px] md:shrink-0 md:border-r ${open ? "hidden md:flex" : "flex flex-1 md:flex-none"}`}>
         <div className="border-b border-cyan/20 p-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your documents…" aria-label="Search sources"
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search inside your files…" aria-label="Search sources"
             className="w-full border border-cyan/35 bg-void/80 px-2 py-1 text-[12.5px] text-ink outline-none placeholder:text-mute focus:border-cyan" />
         </div>
         <div className="panel-body text-[12.5px]">
-          {!q.trim() && <div className="mb-3"><AddDocs compact={sources.some((s) => s.files > 0)} onBrief={onBrief} /></div>}
-          {!q.trim() && data?.google && <GoogleCard g={data.google} />}
-          {!q.trim() && sources.map((s) => <SourceCard key={s.name} s={s} />)}
+          {!q.trim() && (
+            <div className="mb-3">
+              <AddDocs
+                compact={files.length > 0}
+                onBrief={onBrief}
+                onUploaded={(added) => {
+                  loadFiles();
+                  setTimeout(loadFiles, 1200);
+                  if (added.length) {
+                    const last = added[added.length - 1];
+                    setOpen({ source: last.source, path: last.path, title: last.title, snippet: "", score: 0 });
+                  }
+                }}
+              />
+            </div>
+          )}
+          {!q.trim() && files.length > 0 && (
+            <div className="mb-3">
+              <div className="display mb-1.5 text-[10.5px] tracking-[.16em] text-cyan/85">YOUR FILES ({files.length})</div>
+              <div className="flex flex-col gap-0.5">
+                {files.slice(0, 60).map((f) => {
+                  const active = open?.source === f.source && open?.path === f.path;
+                  const kb = f.size >= 1024 * 1024 ? `${(f.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`;
+                  return (
+                    <button key={`${f.source}:${f.path}`}
+                      onClick={() => setOpen({ source: f.source, path: f.path, title: f.title, snippet: "", score: 0 })}
+                      className={`flex items-baseline gap-2 border-l-2 py-1 pl-2 pr-1 text-left ${active ? "border-cyan bg-cyan/10 text-ink" : "border-transparent text-ink/85 hover:border-cyan/40 hover:bg-cyan/5"}`}>
+                      <span className="copy min-w-0 flex-1 truncate text-[12.5px]">{f.title}</span>
+                      <span className="shrink-0 font-mono text-[10.5px] text-mute">{f.source === "library" ? kb : `${f.source} · ${kb}`}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {!q.trim() && data?.google && <GoogleCard g={data.google} onSynced={() => { loadFiles(); setTimeout(loadFiles, 2500); }} />}
+          {!q.trim() && sources.length > 0 && (
+            <details className="mt-2 border-t border-cyan/15 pt-2" open={files.length === 0}>
+              <summary className="display mb-1.5 cursor-pointer text-[10.5px] tracking-[.16em] text-mute hover:text-cyan">
+                SYNCED FOLDERS ({sources.length})
+              </summary>
+              {sources.map((s) => <SourceCard key={s.name} s={s} />)}
+            </details>
+          )}
           {q.trim() && hits && (
             <div className="flex flex-col gap-1.5">
-              <div className="text-[11px] text-mute">{hits.results.length === 0 ? "Nothing in your sources matches." : `${hits.results.length} match${hits.results.length === 1 ? "" : "es"}`} · {hits.ms} ms</div>
+              <div className="text-[11px] text-mute">{hits.results.length === 0 ? "Nothing in your files matches." : `${hits.results.length} match${hits.results.length === 1 ? "" : "es"}`} · {hits.ms} ms</div>
               {hits.results.map((h) => (
                 <button key={h.source + h.path} onClick={() => setOpen(h)}
                   className={`border-l-2 py-1 pl-2 text-left ${open?.path === h.path ? "border-cyan bg-cyan/10" : "border-transparent hover:border-cyan/40"}`}>
@@ -57,7 +105,7 @@ export default function Sources({ panel, doc, onBrief }: {
       </aside>
       <section className={`min-h-0 min-w-0 flex-1 flex-col ${open ? "flex" : "hidden md:flex"}`}>
         {open ? <DocView hit={open} onBack={() => setOpen(null)} onBrief={onBrief} />
-          : <div className="m-auto max-w-md p-6 text-center text-[12.5px] text-mute">Search your documents, then pick one to read or summarize it. Your AI reads and cites them too; they're never changed here.</div>}
+          : <div className="m-auto max-w-md p-6 text-center text-[12.5px] text-mute">Drop files on the left or click any file in your Bookshelf to read, summarize, or attach it to an Agent. Your originals are never changed.</div>}
       </section>
     </div>
   );

@@ -25,7 +25,10 @@ export default function Bookshelf({ panel, sources, digests, proposals = 0, onCl
   const [hits, setHits] = useState<SearchResult | null>(null);
   const [searchErr, setSearchErr] = useState<string | null>(null);
   const searching = q.trim().length > 0;
-  const [view, setView] = useState<"notes" | "history" | "sources" | "digests" | "storage">(initialSource ? "sources" : "notes");
+  const totalFiles = sources?.total_files ?? (sources?.sources ?? []).reduce((n, s) => n + (s.files ?? 0), 0);
+  const [view, setView] = useState<"notes" | "history" | "sources" | "digests" | "storage">(
+    initialSource ? "sources" : initialRef ? "notes" : (vault?.count ?? 0) === 0 ? "sources" : "notes",
+  );
   const [cited, setCited] = useState<{ source: string; path: string } | null>(initialSource ?? null);
   const showSource = (doc: { source: string; path: string } | null) => { setCited(doc); setView("sources"); };
 
@@ -68,19 +71,24 @@ export default function Bookshelf({ panel, sources, digests, proposals = 0, onCl
       <div className="panel flex h-full w-full max-w-[1400px] min-w-0 flex-col" onClick={(e) => e.stopPropagation()} data-testid="bookshelf">
         <div className="panel-head flex-wrap gap-y-1">
           <span className="tab">BOOKSHELF</span>
-          <span className="text-mute normal-case tracking-normal">{vault ? `${vault.count} note${vault.count === 1 ? "" : "s"}` : "loading…"}</span>
           {vault && vault.problems > 0 && (
             <button className={`chip amber normal-case tracking-normal ${onlyProblems ? "pulse-amber" : ""}`} onClick={() => setOnlyProblems(!onlyProblems)}
               title="Notes that don't match the note format (missing fields, bad uid, absolute paths…). Click to show only these.">⚠ {vault.problems} with problems</button>
           )}
           <span className="flex gap-1">
-            <button className={`htab ${view === "notes" ? "on" : ""}`} onClick={() => setView("notes")}>NOTES</button>
-            <button className={`htab ${view === "history" ? "on" : ""}`} onClick={() => setView("history")}>HISTORY</button>
-            <button className={`htab ${view === "sources" ? "on" : ""}`} onClick={() => showSource(null)}>SOURCES</button>
-            <button className={`htab ${view === "digests" ? "on" : ""}`} onClick={() => setView("digests")} title="Long documents turned into notes, section by section">DIGESTS</button>
-            <button className={`htab ${view === "storage" ? "on" : ""}`} onClick={() => setView("storage")} title="Where your notes and files live, syncing them between devices, export">STORAGE</button>
+            <button className={`htab ${view === "sources" ? "on" : ""}`} onClick={() => showSource(null)}>
+              FILES <span className="ml-1 opacity-70">{totalFiles}</span>
+            </button>
+            <button className={`htab ${view === "notes" ? "on" : ""}`} onClick={() => setView("notes")}>
+              NOTES <span className="ml-1 opacity-70">{vault?.count ?? 0}</span>
+            </button>
           </span>
-          <span className="ml-auto flex min-w-0 items-center gap-2">
+          <span className="ml-auto flex min-w-0 flex-wrap items-center gap-2 text-[11px]">
+            <button className={`hover:text-cyan ${view === "digests" ? "text-cyan underline" : "text-mute"}`} onClick={() => setView("digests")} title="Long documents digested chapter by chapter">Digests</button>
+            <span className="text-mute/40">·</span>
+            <button className={`hover:text-cyan ${view === "history" ? "text-cyan underline" : "text-mute"}`} onClick={() => setView("history")} title="Every change Sage OS made, with exact undo">History</button>
+            <span className="text-mute/40">·</span>
+            <button className={`hover:text-cyan ${view === "storage" ? "text-cyan underline" : "text-mute"}`} onClick={() => setView("storage")} title="Where your files & notes live, export, move">Storage</button>
             <button className="chip mute" onClick={openVault} title={vault ? `Show your notes folder: ${vault.root}` : "Show your notes folder on this computer"}>OPEN FOLDER</button>
             <button onClick={onClose} className="text-mute hover:text-cyan" aria-label="close">✕</button>
           </span>

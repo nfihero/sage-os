@@ -52,7 +52,7 @@ class Config:
     hidden_profiles: list[str] = field(default_factory=list)
     profile_labels: dict[str, str] = field(default_factory=dict)
     safety_feed_size: int = 200
-    claude_workspaces: list[str] = field(default_factory=lambda: [str(Path.home() / "hermes-workspace")])
+    claude_workspaces: list[str] = field(default_factory=list)
     # [agents]: which connectors run (D4) and who answers team chat by default (D8)
     lead_agent: str = ""                                    # none until the user picks one (D39: ships empty)
     claude_enabled: bool = False
@@ -88,6 +88,15 @@ class Config:
                 self.vault = self.library / "Notes"
         elif self.library is not None:
             self.library = Path(self.library)
+        if not self.claude_workspaces:
+            defaults: list[str] = []
+            primary = self.library or self.data_dir
+            if primary is not None:
+                defaults.append(str(primary))
+            for cand in (Path.home() / "Documents", Path.home() / "Desktop", Path.home() / "hermes-workspace", Path.home()):
+                if cand.is_dir() and str(cand) not in defaults:
+                    defaults.append(str(cand))
+            self.claude_workspaces = defaults
 
 
 def app_data_dir() -> Path:

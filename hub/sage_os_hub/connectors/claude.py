@@ -397,12 +397,19 @@ class ClaudeConnector(AgentConnector):
 
     # -- API ------------------------------------------------------------------------------------
     def create(self, title: str | None, cwd: str | None, model: str | None) -> dict:
-        cwd = cwd or self.workspaces[0]
+        if not cwd:
+            existing = next((w for w in self.workspaces if Path(w).is_dir()), None)
+            cwd = existing or self.workspaces[0]
         allowed = {str(Path(w).resolve()).lower() for w in self.workspaces}
         if str(Path(cwd).resolve()).lower() not in allowed:
             raise InvalidRequest(f"not one of the configured Claude workspaces (config.toml [claude] workspaces): {cwd}")
-        if not Path(cwd).is_dir():
-            raise InvalidRequest(f"not a folder: {cwd}")
+        p = Path(cwd)
+        if not p.is_dir():
+            default_dirs = {str(Path(x).resolve()).lower() for x in (self.hub.cfg.library, self.hub.cfg.data_dir) if x}
+            if str(p.resolve()).lower() in default_dirs:
+                p.mkdir(parents=True, exist_ok=True)
+            else:
+                raise InvalidRequest(f"not a folder: {cwd}")
         now = time.time()
         row = {"id": new_id("cs_"), "title": title or "New session", "cwd": cwd,
                "model": model or None, "sdk_session_id": None, "created": now, "updated": now,

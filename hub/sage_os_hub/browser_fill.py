@@ -389,6 +389,7 @@ FILL_JS = r"""
 
   const filled = [];
   const usedEls = new Set();
+  const usedKeys = new Set();
 
   for (const [key, hints] of aliases) {
     const val = fields[key];
@@ -403,13 +404,54 @@ FILL_JS = r"""
       if (hints.some((h) => lbl.includes(h))) {
         if (el.tagName === "SELECT") {
           const opt = Array.from(el.options).find((o) => norm(o.text).includes(norm(val)) || norm(o.value) === norm(val));
-          if (opt) { setVal(el, opt.value); usedEls.add(el); filled.push(key); break; }
+          if (opt) { setVal(el, opt.value); usedEls.add(el); usedKeys.add(key); filled.push(key); break; }
         } else {
           setVal(el, val);
           usedEls.add(el);
+          usedKeys.add(key);
           filled.push(key);
           break;
         }
+      }
+    }
+  }
+
+  // Pass 2: Match custom job-specific application questions (e.g. Stripe's data project textarea, degree completion, employer)
+  const stop = new Set(["the", "and", "for", "with", "that", "this", "your", "you", "have", "from", "are", "any", "please", "tell", "about", "what", "how", "did", "not", "can", "will", "here", "our", "let", "know", "more", "than", "less", "words"]);
+  const tokens = (s) => new Set(norm(s).split(/\s+/).filter((w) => w.length >= 3 && !stop.has(w)));
+  const richLabel = (el) => {
+    let base = labelFor(el);
+    const wrap = el.closest("div, fieldset, section, li");
+    if (wrap && wrap.innerText && wrap.innerText.length < 700) base += " " + norm(wrap.innerText);
+    return base;
+  };
+  for (const [key, val] of Object.entries(fields)) {
+    if (!val || usedKeys.has(key)) continue;
+    const kt = tokens(key);
+    if (kt.size === 0) continue;
+    let bestEl = null;
+    let bestScore = 0;
+    for (const el of inputs) {
+      if (usedEls.has(el)) continue;
+      const lt = tokens(richLabel(el));
+      if (lt.size === 0) continue;
+      let shared = 0;
+      for (const w of kt) if (lt.has(w)) shared++;
+      const ratio = shared / Math.min(kt.size, lt.size);
+      if (shared >= 2 && ratio >= 0.4 && shared > bestScore) {
+        bestScore = shared;
+        bestEl = el;
+      }
+    }
+    if (bestEl) {
+      if (bestEl.tagName === "SELECT") {
+        const opt = Array.from(bestEl.options).find((o) => norm(o.text).includes(norm(val)) || norm(o.value) === norm(val));
+        if (opt) { setVal(bestEl, opt.value); usedEls.add(bestEl); usedKeys.add(key); filled.push(key); }
+      } else {
+        setVal(bestEl, val);
+        usedEls.add(bestEl);
+        usedKeys.add(key);
+        filled.push(key);
       }
     }
   }

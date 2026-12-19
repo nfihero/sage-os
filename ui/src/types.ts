@@ -84,7 +84,11 @@ export type GoogleStatus = {
   connected: boolean; gmail_connected?: boolean; scopes?: string[];
   client_file: string; account: string | null;
 };
-export type SourcesPanel = { sources: SourceInfo[]; google?: GoogleStatus | null };
+export type SourceFile = {
+  source: string; path: string; title: string; size: number; mtime: number;
+  status: string; chars: number; reason: string | null;
+};
+export type SourcesPanel = { sources: SourceInfo[]; total_files?: number; google?: GoogleStatus | null };
 export type SourceCollection = { dir: string; title: string; docs: number; markdown: number; folder: string; note: string | null; status: "new" | "pending" | "built" };
 export type BuildResult = { proposed: number; notes: number; already: number; left_out: { path: string; reason: string }[]; not_sent: { collection: string; reason: string }[] };
 export type SourceHit = { source: string; path: string; title: string; snippet: string; score: number; match?: "words" | "meaning" | "both" };

@@ -542,7 +542,7 @@ class Hub:
         waiting.add(name)
         try:
             while self.sources.syncing:
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.1)
         finally:
             waiting.discard(name)
         await self.sync_source(name)
@@ -1093,6 +1093,10 @@ class CandidateProfileBody(BaseModel):
     profile: dict = Field(default_factory=dict)
 
 
+class InspectJobBody(BaseModel):
+    url: str = Field(min_length=8, max_length=1000)
+
+
 class EngineModel(BaseModel):
     model: str = Field(min_length=1, max_length=300)
 
@@ -1390,6 +1394,10 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
     def sources():
         return hub.sources.summary()
 
+    @app.get("/api/sources/files")
+    async def sources_files(source: str | None = None, limit: int = 200):
+        return {"files": await asyncio.to_thread(hub.sources.list_files, source, limit)}
+
     @app.get("/api/sources/search")
     async def sources_search(q: str, limit: int = 20):
         return await asyncio.to_thread(hub.semantic.search_sources, q, max(1, min(limit, 50)))
@@ -1517,7 +1525,10 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
         finally:
             part.unlink(missing_ok=True)
         info = await asyncio.to_thread(inspect_file, dest)
-        asyncio.create_task(hub.sync_soon("library"))
+        if size <= 15 * 1024 * 1024:
+            await hub.sync_soon("library")
+        else:
+            asyncio.create_task(hub.sync_soon("library"))
         return {"saved": dest.name, "bytes": size, "source": "library", "path": dest.name,
                 "title": readable_title(dest.name), "pages": info["pages"], "scanned": info["scanned"]}
 
@@ -2151,6 +2162,14 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
     @app.get("/api/swarms/skills")
     async def swarms_skills_list():
         return {"skills": await asyncio.to_thread(hub.swarms.discover_skills)}
+
+    @app.post("/api/swarms/inspect-job", dependencies=W)
+    async def swarms_inspect_job(body: InspectJobBody):
+        from .swarms import resolve_job_url
+        try:
+            return await asyncio.to_thread(resolve_job_url, body.url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
 
     @app.post("/api/swarms/applications/{aid}/autofill", dependencies=W)
     async def swarms_app_autofill(aid: str):

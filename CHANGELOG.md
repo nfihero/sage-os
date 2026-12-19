@@ -12,6 +12,19 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.40.1] — 2026-12-19
+
+One-screen **Apply to One Link** workflow (auto-resolving real job descriptions & custom form questions like Stripe Greenhouse postings + inline Resume/Transcript/Recommendation drop), simplified **Bookshelf** (`FILES` + `NOTES` with live uploaded file list & unified top-bar counter), quieter **TopBar**, and fixed Claude Code workspace bug on fresh Macs/PCs.
+**Gate: 392 Linux pytest passed (2 new tests in `test_v40_autofill_google_suite.py`), UI build clean, visually verified.**
+
+### Added
+- **Apply to One Link + Direct Job Question Inspector (`swarms.py`, `POST /api/swarms/inspect-job`, `Swarms.tsx`):** Paste a specific career link (e.g. `https://stripe.com/careers/apply/data-analyst-intern/8194291`) to resolve the real company, role, location, description, and exact custom application questions (excluding EEO demographics), draft tailored answers to every real question from your full attached documents, and auto-fill custom textareas by label in your default browser (`browser_fill.py` Pass 2 matcher).
+- **Inline Application Materials drop & picker (`Swarms.tsx`, `GET /api/sources/files`):** Drop or select your Resume, Transcript, and Recommendation Letter directly inside the Agent panel (saved to Bookshelf automatically, read in full by the agent, and auto-attached as your Resume PDF for browser auto-fill).
+- **Visible File List & Unified Bookshelf (`Sources.tsx`, `Bookshelf.tsx`, `TopBar.tsx`):** Dropping files immediately shows a clickable `YOUR FILES (N)` list; top-bar `BOOKSHELF` counts Files + Notes together; Bookshelf simplifies from 5 tabs to 2 primary views (`FILES` & `NOTES` + compact `Digests · History · Storage` links); `? GUIDE` and `FEEDBACK / REPORT` tuck cleanly inside `⚙ SETTINGS`.
+
+### Fixed
+- **Claude Code chat error `not a folder: ~/hermes-workspace` (`config.py`, `connectors/claude.py`):** Removed the legacy `~/hermes-workspace` default; fresh Macs/PCs now default Claude workspaces to the user's Sage Library and existing `Documents`/`Desktop`/home folders so starting a Claude Code chat works immediately out of the box.
+
 ## [0.40.0] — 2026-12-18
 
 Visible Default-Browser Application Auto-Fill (with Chromium fallback), Built-In Google Suite OAuth (`Drive` + `Gmail` read-only), Read-Only Gmail Confirmation Watcher, Workday Fortune 500 boards, Saved Candidate Profile, and Drive Agent Skills (D56).
