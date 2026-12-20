@@ -855,6 +855,33 @@ class Hub:
                 log.debug("gmail watch skipped: %s", exc)
             await asyncio.sleep(600)
 
+    async def watch_swarms(self):
+        """Run recurring local scheduled swarms when due (D58). Respects Game Mode; never silently hits cloud APIs."""
+        await asyncio.sleep(45)
+        while True:
+            try:
+                gm = getattr(self, "gamemode", None)
+                paused_for_game = bool(gm and getattr(gm, "state", "watching") in ("aside", "micro"))
+                if not paused_for_game:
+                    due = await asyncio.to_thread(self.swarms.due_scheduled_swarms)
+                    for sw in due:
+                        cfg = sw.get("config") or {}
+                        prov = cfg.get("schedule_provider")
+                        mdl = cfg.get("schedule_model")
+                        if not prov:
+                            serving = self.engine.serving if self.engine else None
+                            if serving and serving.get("ready"):
+                                prov, mdl = "engine", serving["id"]
+                        if not prov or prov not in self.providers or not mdl:
+                            continue
+                        run_input = {"goal": cfg.get("default_goal") or sw.get("description") or sw.get("name")}
+                        await asyncio.to_thread(self.swarms.mark_scheduled_run, sw["id"])
+                        run = await asyncio.to_thread(self.swarms.start_run, sw["id"], prov, mdl, run_input)
+                        self.event("knowledge", "swarms", "swarm.scheduled", {"run": run["id"], "swarm": sw["name"]})
+            except Exception as exc:  # noqa: BLE001
+                log.debug("swarm schedule tick skipped: %s", exc)
+            await asyncio.sleep(300)
+
     async def find_ollama(self):
         """Ollama already running on this computer becomes a chat provider by itself (D39)."""
         if "ollama" in self.providers:
@@ -1245,6 +1272,23 @@ class LibrarianRun(BaseModel):
     model: str | None = Field(default=None, max_length=300)
 
 
+class SwarmDesignBody(BaseModel):
+    goal: str = Field(min_length=1, max_length=2000)
+    conversation: list[dict[str, str]] = Field(default_factory=list)
+    provider: str | None = Field(default=None, max_length=100)
+    model: str | None = Field(default=None, max_length=300)
+
+
+class SwarmScheduleBody(BaseModel):
+    schedule: str = Field(default="manual", max_length=32)
+    hour: int = Field(default=8, ge=0, le=23)
+    day_of_week: int = Field(default=0, ge=0, le=6)
+    default_goal: str = Field(default="", max_length=1000)
+    provider: str | None = Field(default=None, max_length=100)
+    model: str | None = Field(default=None, max_length=300)
+    tools: list[str] | None = None
+
+
 def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAPI:
     cfg = cfg or load()
     report.install()                      # recent warnings and errors, for Report a problem (after logging is set up)
@@ -1284,6 +1328,7 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             tasks.append(asyncio.create_task(hub.semantic.run(), name="semantic"))
             tasks.append(asyncio.create_task(hub.find_ollama(), name="ollama"))
             tasks.append(asyncio.create_task(hub.watch_gmail(), name="gmail"))
+            tasks.append(asyncio.create_task(hub.watch_swarms(), name="swarms"))
             if hub.engine:
                 tasks.append(asyncio.create_task(hub.gamemode.run(), name="gamemode"))
             tasks += [asyncio.create_task(c, name=f"{a.id}-bg") for a in hub.agents.values() for c in a.background()]
@@ -2090,6 +2135,58 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             return {"ok": True}
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+
+    @app.post("/api/swarms/{sid}/schedule", dependencies=W)
+    async def swarms_schedule(sid: str, body: SwarmScheduleBody):
+        try:
+            return await asyncio.to_thread(
+                hub.swarms.update_schedule,
+                sid, body.schedule, body.hour, body.day_of_week,
+                body.default_goal, body.provider, body.model, body.tools,
+            )
+        except KeyError:
+            raise HTTPException(404, "no such agent or swarm")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/swarms/design", dependencies=W)
+    async def swarms_design(body: SwarmDesignBody):
+        provider, model = body.provider, body.model
+        if not provider:
+            serving = hub.engine.serving if hub.engine else None
+            if serving and serving.get("ready"):
+                provider, model = "engine", model or serving["id"]
+            else:
+                for p in await provider_models():
+                    if p["id"] == "hermes-router" or p.get("kind") != "local" or not p.get("models"):
+                        continue
+                    provider = p["id"]
+                    model = model or p["models"][0]["id"]
+                    break
+        if not provider:
+            raise HTTPException(400, "No model is chosen yet. Start a local model in MODELS or pick a model first.")
+        if provider not in hub.providers:
+            raise HTTPException(400, f"no model provider {provider!r}")
+        if provider == "engine" and hub.engine:
+            if not model:
+                model = (hub.engine.serving or {}).get("id")
+            if model and hub.engine.binary():
+                serving = hub.engine.serving
+                if not serving or serving.get("id") != model:
+                    try:
+                        await asyncio.to_thread(hub.engine.start, model)
+                        hub.panel("engine", hub.engine.status())
+                        hub.event("system", "engine", "engine.started", {"model": model})
+                    except EngineError as exc:
+                        raise HTTPException(400, str(exc))
+        if not model:
+            raise HTTPException(400, "No model is chosen for the workflow designer.")
+        try:
+            return await hub.swarms.design_workflow(body.goal, body.conversation, provider, model)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(500, str(exc))
 
     @app.post("/api/swarms/{sid}/run", dependencies=W)
     async def swarms_run(sid: str, body: SwarmRunBody):

@@ -77,14 +77,27 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
   const [installingBrowser, setInstallingBrowser] = useState(false);
   const [syncingGmail, setSyncingGmail] = useState(false);
 
-  // Create custom swarm state
+  // Create custom swarm + AI-Guided Workflow Designer state (D58)
+  const [createMode, setCreateMode] = useState<"ai" | "manual">("ai");
+  const [designPrompt, setDesignPrompt] = useState("");
+  const [designing, setDesigning] = useState(false);
+  const [designSummary, setDesignSummary] = useState<string | null>(null);
+  const [designQuestions, setDesignQuestions] = useState<string[]>([]);
+  const [designReply, setDesignReply] = useState("");
+  const [designConvo, setDesignConvo] = useState<{ role: string; content: string }[]>([]);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [newFolder, setNewFolder] = useState("Workflows");
+  const [newTools, setNewTools] = useState<string[]>(["bookshelf", "files"]);
+  const [newSchedule, setNewSchedule] = useState<"manual" | "daily" | "weekly">("manual");
+  const [newHour, setNewHour] = useState<number>(8);
+  const [newDefaultGoal, setNewDefaultGoal] = useState("");
   const [newAgents, setNewAgents] = useState([
-    { name: "Researcher", role: "Searches your Bookshelf and documents", prompt: "Search the provided documents and extract the key facts with citations." },
+    { name: "Researcher", role: "Searches your Bookshelf and documents", prompt: "Use your tools to search the user's Bookshelf notes and uploaded files, then extract the key facts with citations." },
     { name: "Synthesizer", role: "Writes the final structured brief", prompt: "Combine the findings into a crisp, cited markdown note ready for the Inbox." },
   ]);
   const [creatingSwarm, setCreatingSwarm] = useState(false);
+  const [savingSched, setSavingSched] = useState(false);
 
   // Tracker state
   const [appFilter, setAppFilter] = useState<string>("all");
@@ -219,20 +232,113 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
     catch (e) { setErr(String((e as Error).message ?? e)); }
   };
 
-  const saveNewSwarm = async () => {
-    setCreatingSwarm(true); setErr(null);
+  const toggleNewTool = (t: string) => setNewTools((prev) =>
+    prev.includes(t) ? (prev.length > 1 ? prev.filter((x) => x !== t) : prev) : [...prev, t]
+  );
+
+  const runDesign = async (isFollowUp = false) => {
+    const promptText = designPrompt.trim();
+    if (!promptText) { setErr("Describe what you want your personal agent or workflow to do."); return; }
+    if (!pickedAi) { setErr("Pick a local or cloud model before designing with AI."); return; }
+    setDesigning(true); setErr(null); setNotice(null);
+    const nextConvo = isFollowUp && designReply.trim()
+      ? [...designConvo, { role: "assistant", content: designQuestions.join("\n") }, { role: "user", content: designReply.trim() }]
+      : [];
     try {
+      const r = await post<{
+        mode: "questions" | "plan";
+        questions?: string[];
+        draft_note?: string;
+        summary?: string;
+        swarm?: {
+          name: string; description: string; folder: string; tools: string[];
+          schedule: "manual" | "daily" | "weekly"; default_goal: string;
+          agents: { name: string; role: string; prompt: string }[];
+        };
+      }>("/api/swarms/design", {
+        goal: promptText,
+        conversation: nextConvo,
+        provider: pickedAi.provider,
+        model: pickedAi.model,
+      });
+      if (r.mode === "questions" && r.questions?.length) {
+        setDesignQuestions(r.questions);
+        setDesignSummary(r.draft_note ?? "Answer briefly so your model can tailor this workflow.");
+        setDesignConvo(nextConvo);
+        setDesignReply("");
+      } else if (r.swarm) {
+        setDesignQuestions([]);
+        setDesignConvo([]);
+        setDesignReply("");
+        setDesignSummary(r.summary ?? "Workflow generated — review tools, schedule & agents below, then click SAVE & DEPLOY.");
+        setNewName(r.swarm.name || "");
+        setNewDesc(r.swarm.description || "");
+        setNewFolder(r.swarm.folder || "Workflows");
+        setNewTools(r.swarm.tools?.length ? r.swarm.tools : ["bookshelf", "files"]);
+        setNewSchedule(r.swarm.schedule || "manual");
+        setNewDefaultGoal(r.swarm.default_goal || promptText);
+        if (r.swarm.agents?.length) setNewAgents(r.swarm.agents);
+      }
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setDesigning(false);
+  };
+
+  const saveNewSwarm = async (andRun = false) => {
+    setCreatingSwarm(true); setErr(null); setNotice(null);
+    try {
+      const cfg: Record<string, any> = {
+        folder: newFolder.trim() || "Workflows",
+        tools: newTools.length ? newTools : ["bookshelf", "files"],
+        schedule: newSchedule,
+        schedule_hour: newHour,
+        default_goal: newDefaultGoal.trim() || newDesc.trim() || designPrompt.trim(),
+      };
+      if (newSchedule !== "manual" && pickedAi) {
+        cfg.schedule_provider = pickedAi.provider;
+        cfg.schedule_model = pickedAi.model;
+      }
       const created = await post<SwarmDef>("/api/swarms", {
-        name: newName, description: newDesc, template: "custom", agents: newAgents,
+        name: newName, description: newDesc, template: "custom", agents: newAgents, config: cfg,
       });
       await refresh();
-      setNewName(""); setNewDesc("");
+      const runGoal = cfg.default_goal || newName;
+      setNewName(""); setNewDesc(""); setDesignPrompt(""); setDesignSummary(null); setDesignQuestions([]);
       setSelectedSwarmId(created.id);
-      setView("swarm");
+      setGoal(runGoal);
+      if (andRun && pickedAi) {
+        const r = await post<SwarmRun>(`/api/swarms/${encodeURIComponent(created.id)}/run`, {
+          provider: pickedAi.provider, model: pickedAi.model, input: { goal: runGoal, skill_ids: selectedSkills },
+        });
+        await refresh();
+        setSelectedRunId(r.id);
+        setView("run");
+      } else {
+        setView("swarm");
+      }
     } catch (e) {
       setErr(String((e as Error).message ?? e));
     }
     setCreatingSwarm(false);
+  };
+
+  const saveSchedule = async (sw: SwarmDef, schedule: "manual" | "daily" | "weekly", hour = 8) => {
+    setSavingSched(true); setErr(null); setNotice(null);
+    try {
+      await post(`/api/swarms/${encodeURIComponent(sw.id)}/schedule`, {
+        schedule,
+        hour,
+        default_goal: goal.trim() || sw.config?.default_goal || sw.description,
+        provider: pickedAi?.provider ?? sw.config?.schedule_provider ?? null,
+        model: pickedAi?.model ?? sw.config?.schedule_model ?? null,
+      });
+      await refresh();
+      setNotice(schedule === "manual" ? `Schedule disabled for ${sw.name}.` : `${sw.name} scheduled ${schedule} at ${String(hour).padStart(2, "0")}:00 (local time).`);
+    } catch (e) {
+      setErr(String((e as Error).message ?? e));
+    }
+    setSavingSched(false);
   };
 
   const deleteSwarm = async (sid: string) => {
@@ -527,12 +633,31 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                       </div>
                     </>
                   ) : (
-                    <label className="flex flex-col gap-1">
-                      <span className="display text-[11px] tracking-[.14em] text-mute">TASK / GOAL</span>
-                      <textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={2}
-                        placeholder="Describe what you want this swarm to research, extract, or prepare…"
-                        className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
-                    </label>
+                    <div className="flex flex-col gap-2.5">
+                      <label className="flex flex-col gap-1">
+                        <span className="display text-[11px] tracking-[.14em] text-mute">TASK / GOAL</span>
+                        <textarea value={goal} onChange={(e) => setGoal(e.target.value)} rows={2}
+                          placeholder={activeSwarm.config?.default_goal || "Describe what you want this swarm to research, extract, or prepare…"}
+                          className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2 border-t border-cyan/15 pt-2 text-[11px]">
+                        <span className="display tracking-[.12em] text-mute">TOOLS:</span>
+                        {((activeSwarm.config?.tools as string[] | undefined) ?? ["bookshelf", "files"]).map((t) => (
+                          <span key={t} className="chip h-6 text-[10.5px]">{t}</span>
+                        ))}
+                        <span className="display ml-auto tracking-[.12em] text-mute">SCHEDULE:</span>
+                        {(["manual", "daily", "weekly"] as const).map((sc) => {
+                          const cur = (activeSwarm.config?.schedule ?? "manual") as string;
+                          return (
+                            <button key={sc} type="button" disabled={savingSched}
+                              onClick={() => saveSchedule(activeSwarm, sc, activeSwarm.config?.schedule_hour ?? 8)}
+                              className={`chip h-6 text-[10.5px] ${cur === sc ? "" : "mute"}`}>
+                              {sc.toUpperCase()}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
 
                   {/* Drive & Bookshelf Agent Skills */}
@@ -640,6 +765,22 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                           </button>
                         )}
                       </div>
+                      {st.tool_calls && st.tool_calls.length > 0 && (
+                        <div className="mt-2 flex flex-col gap-1 border border-cyan/20 bg-[#010a05] px-2.5 py-1.5" data-testid="step-tool-calls">
+                          <div className="display text-[10px] tracking-[.14em] text-cyan/80">
+                            TOOL CALLS ({st.tool_calls.length})
+                          </div>
+                          {st.tool_calls.map((tc, j) => (
+                            <div key={j} className="flex flex-wrap items-baseline gap-2 font-mono text-[11px]">
+                              <span className={tc.ok ? "text-cyan" : "text-red"}>{tc.ok ? "▸" : "✕"} {tc.tool}</span>
+                              <span className="truncate text-mute">
+                                {Object.entries(tc.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(" ")}
+                              </span>
+                              <span className="ml-auto shrink-0 text-ink/80">{tc.preview} · {tc.ms} ms</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {openThink[st.id] && st.thinking && (
                         <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap border border-cyan/15 bg-[#010a05] p-2 font-mono text-[11px] text-cyan/80">
                           {st.thinking}
@@ -834,31 +975,147 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
             )}
 
             {view === "create" && (
-              <div className="flex max-w-[760px] flex-col gap-4">
-                <div>
-                  <h2 className="display m-0 text-[18px] normal-case tracking-[.05em] text-ink">Create a Personal Agent or Swarm</h2>
-                  <p className="copy mt-1 text-[12.5px] text-mute">
-                    Chain 1 to 6 specialist agents. Each agent reads your Bookshelf &amp; Sources and hands its work to the next; the final output lands in your Inbox for approval.
-                  </p>
+              <div className="flex max-w-[780px] flex-col gap-4" data-testid="swarm-create-studio">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="display m-0 text-[18px] normal-case tracking-[.05em] text-ink">Create a Personal Agent or Workflow</h2>
+                    <p className="copy mt-1 text-[12.5px] text-mute">
+                      Describe any repeatable job in plain English and let your model design the agents, tools, and schedule — or edit every step manually. Outputs always land in your Inbox for approval.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <button type="button" className={`chip h-7 ${createMode === "ai" ? "" : "mute"}`} style={createMode === "ai" ? SOLID : undefined} onClick={() => setCreateMode("ai")}>
+                      ✦ DESIGN WITH AI
+                    </button>
+                    <button type="button" className={`chip h-7 ${createMode === "manual" ? "" : "mute"}`} onClick={() => setCreateMode("manual")}>
+                      MANUAL EDITOR
+                    </button>
+                  </div>
                 </div>
 
-                <label className="flex flex-col gap-1">
-                  <span className="display text-[11px] tracking-[.14em] text-mute">SWARM NAME</span>
-                  <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Weekly Equity Pitch Swarm"
-                    className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
-                </label>
+                {createMode === "ai" && (
+                  <div className="flex flex-col gap-3 border border-cyan/30 bg-cyan/[.03] p-3.5" data-testid="ai-workflow-designer">
+                    <label className="flex flex-col gap-1">
+                      <span className="display text-[11px] tracking-[.14em] text-cyan">1 · WHAT SHOULD THIS AGENT OR SWARM DO?</span>
+                      <textarea value={designPrompt} onChange={(e) => setDesignPrompt(e.target.value)} rows={3}
+                        placeholder="e.g. Every Monday morning, read my Finance lecture notes and uploaded 10-K PDFs to build a cited weekly sector briefing note in my Inbox."
+                        className="copy border border-cyan/35 bg-void/90 px-2.5 py-2 text-[13px] text-ink outline-none placeholder:text-mute/70 focus:border-cyan" />
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select value={pickedKey} onChange={(e) => { setPickedKey(e.target.value); setErr(null); }}
+                        aria-label="Model for workflow designer"
+                        className="copy min-w-[240px] flex-1 border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-cyan">
+                        {!pickedKey && <option value="">— Pick a local or cloud model —</option>}
+                        {ais.filter((a) => a.kind === "local").map((a) => (
+                          <option key={`${a.provider}|${a.model}`} value={`${a.provider}|${a.model}`}>
+                            {a.name ?? shortModel(a.model ?? "")} {a.loaded ? "(running · local)" : "(on disk · local)"}
+                          </option>
+                        ))}
+                        {ais.filter((a) => a.kind === "cloud").map((a) => (
+                          <option key={`${a.provider}|${a.model}`} value={`${a.provider}|${a.model}`}>
+                            {a.label} (cloud)
+                          </option>
+                        ))}
+                      </select>
+                      <button type="button" className="chip h-8 px-4 font-semibold" style={SOLID} disabled={designing || !designPrompt.trim() || !pickedAi} onClick={() => runDesign(false)}>
+                        {designing ? "DESIGNING…" : "DESIGN WORKFLOW →"}
+                      </button>
+                    </div>
 
-                <label className="flex flex-col gap-1">
-                  <span className="display text-[11px] tracking-[.14em] text-mute">DESCRIPTION</span>
-                  <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder="What problem does this agent or swarm solve?"
-                    className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
-                </label>
+                    {designSummary && (
+                      <div className="copy border-l-2 border-cyan bg-void/60 px-2.5 py-1.5 text-[12.5px] text-ink/90">
+                        {designSummary}
+                      </div>
+                    )}
+
+                    {designQuestions.length > 0 && (
+                      <div className="flex flex-col gap-2 border border-amber/35 bg-amber/[.05] p-3">
+                        <div className="display text-[11px] tracking-[.14em] text-amber">QUICK CLARIFYING QUESTIONS</div>
+                        <ul className="copy m-0 list-disc pl-4 text-[12.5px] text-ink/90">
+                          {designQuestions.map((q, i) => <li key={i}>{q}</li>)}
+                        </ul>
+                        <div className="flex gap-2">
+                          <input value={designReply} onChange={(e) => setDesignReply(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === "Enter" && designReply.trim()) runDesign(true); }}
+                            placeholder="Your answer (e.g. Focus on semiconductor 10-Ks, weekly on Mondays)…"
+                            className="copy flex-1 border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-cyan" />
+                          <button type="button" className="chip h-8 px-3 font-semibold" style={SOLID} disabled={designing || !designReply.trim()} onClick={() => runDesign(true)}>
+                            {designing ? "REFINING…" : "BUILD PLAN →"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Editable Workflow Blueprint (auto-filled by AI Designer or edited manually) */}
+                <div className="flex flex-col gap-3 border border-cyan/20 bg-void/40 p-3.5">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1">
+                      <span className="display text-[11px] tracking-[.14em] text-mute">WORKFLOW NAME</span>
+                      <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Weekly Equity Pitch Swarm"
+                        className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="display text-[11px] tracking-[.14em] text-mute">OUTPUT BOOKSHELF FOLDER</span>
+                      <input value={newFolder} onChange={(e) => setNewFolder(e.target.value)} placeholder="Workflows"
+                        className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
+                    </label>
+                  </div>
+
+                  <label className="flex flex-col gap-1">
+                    <span className="display text-[11px] tracking-[.14em] text-mute">DESCRIPTION</span>
+                    <input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder="What problem does this agent or swarm solve?"
+                      className="copy border border-cyan/30 bg-void/90 px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-cyan" />
+                  </label>
+
+                  {/* Safe Read-Only Tool Permissions */}
+                  <div className="flex flex-col gap-1.5">
+                    <span className="display text-[11px] tracking-[.14em] text-cyan/85">ALLOWED READ-ONLY TOOLS</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        ["bookshelf", "Bookshelf Notes"],
+                        ["files", "Uploaded & Drive Files"],
+                        ["web", "Public Web Read (HTTPS)"],
+                        ["gmail", gmail?.enabled ? "Gmail Read-Only" : "Gmail (connect in Sources)"],
+                      ].map(([tid, label]) => {
+                        const on = newTools.includes(tid);
+                        const disabled = tid === "gmail" && !gmail?.enabled;
+                        return (
+                          <button key={tid} type="button" disabled={disabled} onClick={() => toggleNewTool(tid)}
+                            className={`chip h-7 ${on ? "" : "mute"}`}>
+                            {on ? "✓ " : "+ "}{label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Optional Local Recurring Schedule */}
+                  <div className="flex flex-wrap items-center gap-2 border-t border-cyan/15 pt-2.5">
+                    <span className="display text-[11px] tracking-[.14em] text-mute">SCHEDULE:</span>
+                    {(["manual", "daily", "weekly"] as const).map((sc) => (
+                      <button key={sc} type="button" onClick={() => setNewSchedule(sc)}
+                        className={`chip h-7 ${newSchedule === sc ? "" : "mute"}`}>
+                        {sc.toUpperCase()}
+                      </button>
+                    ))}
+                    {newSchedule !== "manual" && (
+                      <label className="ml-2 flex items-center gap-1.5 text-[12px] text-mute">
+                        <span>at</span>
+                        <input type="number" min={0} max={23} value={newHour} onChange={(e) => setNewHour(Math.max(0, Math.min(23, Number(e.target.value) || 0)))}
+                          className="w-14 border border-cyan/30 bg-void/90 px-1.5 py-0.5 font-mono text-[12px] text-ink outline-none" />
+                        <span>:00 local</span>
+                      </label>
+                    )}
+                  </div>
+                </div>
 
                 <div className="flex flex-col gap-2.5">
                   <div className="flex items-center">
                     <span className="display text-[11px] tracking-[.14em] text-cyan">AGENTS ({newAgents.length})</span>
                     {newAgents.length < 6 && (
-                      <button className="chip mute ml-auto h-6" onClick={() => setNewAgents([...newAgents, { name: `Specialist ${newAgents.length + 1}`, role: "", prompt: "" }])}>
+                      <button type="button" className="chip mute ml-auto h-6" onClick={() => setNewAgents([...newAgents, { name: `Specialist ${newAgents.length + 1}`, role: "", prompt: "" }])}>
                         + ADD AGENT
                       </button>
                     )}
@@ -869,7 +1126,7 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                         <input value={ag.name} onChange={(e) => setNewAgents(newAgents.map((x, j) => j === idx ? { ...x, name: e.target.value } : x))}
                           placeholder="Agent name" className="copy flex-1 border border-cyan/25 bg-void/90 px-2 py-1 text-[12.5px] text-ink outline-none" />
                         {newAgents.length > 1 && (
-                          <button className="chip red h-6" onClick={() => setNewAgents(newAgents.filter((_, j) => j !== idx))}>REMOVE</button>
+                          <button type="button" className="chip red h-6" onClick={() => setNewAgents(newAgents.filter((_, j) => j !== idx))}>REMOVE</button>
                         )}
                       </div>
                       <input value={ag.role} onChange={(e) => setNewAgents(newAgents.map((x, j) => j === idx ? { ...x, role: e.target.value } : x))}
@@ -881,11 +1138,14 @@ export default function SwarmsModal({ panels, onClose, onModels, onOpenNote }: {
                   ))}
                 </div>
 
-                <div className="flex gap-2">
-                  <button className="chip h-8 px-4 font-semibold" style={SOLID} disabled={creatingSwarm || !newName.trim()} onClick={saveNewSwarm}>
-                    {creatingSwarm ? "SAVING…" : "SAVE SWARM"}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="chip h-8 px-4 font-semibold" style={SOLID} disabled={creatingSwarm || !newName.trim()} onClick={() => saveNewSwarm(true)}>
+                    {creatingSwarm ? "SAVING…" : pickedAi ? "SAVE & RUN NOW →" : "SAVE WORKFLOW"}
                   </button>
-                  <button className="chip mute h-8" onClick={() => setView("swarm")}>CANCEL</button>
+                  <button type="button" className="chip h-8 px-3" disabled={creatingSwarm || !newName.trim()} onClick={() => saveNewSwarm(false)}>
+                    SAVE ONLY
+                  </button>
+                  <button type="button" className="chip mute h-8" onClick={() => setView("swarm")}>CANCEL</button>
                 </div>
               </div>
             )}

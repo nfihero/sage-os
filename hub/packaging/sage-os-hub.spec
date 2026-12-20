@@ -1,6 +1,7 @@
 # PyInstaller recipe for the hub inside the desktop app (F1, D38). Run from the repo root after `npm run build` in ui/:
 #   hub\.venv\Scripts\python -m PyInstaller hub/packaging/sage-os-hub.spec --noconfirm --distpath build --workpath build/work
 # Output: build/sage-os-hub/ (an executable plus _internal/), which the desktop app ships as its "hub" resource.
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
@@ -29,5 +30,8 @@ hidden = (collect_submodules("sage_os_hub") + collect_submodules("uvicorn") + co
 a = Analysis([str(ROOT / "hub" / "packaging" / "run_hub.py")], pathex=[str(ROOT / "hub")], datas=datas, binaries=binaries,
              hiddenimports=hidden, excludes=["tkinter", "pytest", "PyInstaller"], noarchive=False)
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="sage-os-hub", console=False, upx=False)
+# On Windows, console=False hides the cmd.exe window. On macOS, console=False links PyInstaller's windowed
+# bootloader (runw), which registers with AppKit/WindowServer and spawns a separate "sage-os-hub" Dock icon
+# on every update; console=True uses the headless UNIX CLI bootloader so only Sage OS.app appears in the Dock.
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="sage-os-hub", console=(sys.platform != "win32"), upx=False)
 coll = COLLECT(exe, a.binaries, a.datas, name="sage-os-hub", upx=False)

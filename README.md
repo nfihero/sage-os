@@ -67,6 +67,10 @@ data stays (see *Where your data lives* below) until you delete that folder your
 
 ## What it does
 
+- **AI-Guided Agentic Workflows, Tool-Calling Swarms & Schedules (v0.42.0, D58):** describe any repeatable job in plain
+  English inside **AGENTS → + NEW SWARM (✦ DESIGN WITH AI)** and let your local or cloud model design the agents,
+  read-only tools (`Bookshelf`, `Files`, SSRF-safe `HTTPS Web`, read-only `Gmail`), and optional `Daily`/`Weekly` local
+  schedule — watch every tool call stream live in the Run IDE before approving outputs in your Inbox.
 - **Offline Local OCR for Scans & Images (v0.41.0, D57):** drop CamScanner handouts, scanned transcripts, older PDF
   filings, or photos of lecture slides/whiteboards into Bookshelf — Sage OS reads them offline via your computer's
   built-in OCR (Apple Vision on Mac, WinRT OCR on Windows, Tesseract on Linux) so they are immediately searchable,

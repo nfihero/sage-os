@@ -177,9 +177,12 @@ export type SwarmDef = {
   id: string; name: string; description: string; template: string;
   config: Record<string, any>; agents: SwarmAgent[]; builtin?: boolean; created: number; updated: number;
 };
+export type SwarmToolCall = {
+  tool: string; args: Record<string, any>; preview: string; ok: boolean; ms: number;
+};
 export type SwarmStep = {
   id: string; name: string; role: string; status: "queued" | "running" | "done" | "failed" | "skipped";
-  thinking: string; output: string; started: number | null; finished: number | null;
+  thinking: string; output: string; tool_calls?: SwarmToolCall[]; started: number | null; finished: number | null;
 };
 export type SwarmRun = {
   id: string; swarm_id: string; swarm_name: string; provider: string; model: string;

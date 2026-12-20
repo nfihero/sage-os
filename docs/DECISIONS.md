@@ -1370,3 +1370,18 @@ review.
   3. **Smart Source Sync & Quick Brief Integration (`sources.py`, `summarize.py`, `AddDocs.tsx`, `Sources.tsx`):** Bumped `EXTRACT_VERSION = 4`. Dropped images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.heic`) and scanned PDFs are OCR'd and full-text indexed; copied external folders (like Google Drive) skip non-text/blank photos cleanly (`"image (no readable text found)"`) so vacation photos never bloat `data/sources/`. Quick Brief automatically OCRs scanned PDFs (with live page progress on multi-page scans) before summarizing, raising `ScannedDocumentError` only if OCR is unavailable or finds no readable text.
   4. **Self-Check Hardening (`selfcheck.py`):** Added `swarms, bookshelf files, and offline OCR engine` check to `--self-check`.
 - **Revisit if:** users want handwriting-heavy multi-language OCR packs beyond the OS profile languages or want per-folder OCR opt-out for image-heavy folders.
+
+## D58 — AI-Guided Agentic Workflow Builder, Real Tool-Calling Swarms & Recurring Local Schedules
+
+- **Date / by:** 2026-12-20, overnight release pass (`v0.42.0`, directly addressing owner request for general agentic workflows guided by the user's chosen model)
+- **Status:** accepted; built in `0.42.0`.
+- **Why:**
+  1. Previously, non-internship swarms were single-shot prompt chains without active tool calls, and creating a custom swarm required hand-writing system prompts for every agent from scratch.
+  2. Users want Sage OS and their chosen local (or cloud) model to **guide them interactively** from a plain-English goal into a working agentic workflow, with real tool access (`Bookshelf`, `Files`, public `HTTPS` web read, read-only `Gmail`) and optional recurring schedules (`J1`).
+  3. Small 3B–4B local micro-models often stumble on rigid OpenAI function-calling envelopes, so the tool loop must work reliably on both local micro-models and cloud models with strict safety guardrails.
+- **Decision:**
+  1. **AI-Guided Workflow Designer (`SwarmEngine.design_workflow`, `POST /api/swarms/design`, `Swarms.tsx`):** Upgraded `+ NEW SWARM` into a 2-mode studio (**✦ DESIGN WITH AI** default + **MANUAL EDITOR**). Reads a compact inventory of the user's Bookshelf folders, file count, skills, and Gmail connection; asks 1–2 brief clarifying questions if a goal is vague, then emits an editable multi-agent blueprint (name, output folder, safe tool permissions, schedule, and specialist prompts) with a deterministic fallback if a small model outputs prose.
+  2. **Safe Tool-Calling Execution Loop (`_run_agent_with_tools`, `swarms.py`):** Gives every research/custom swarm agent up to 4 live tool calls per step via a micro-model-friendly JSON action protocol (`search_notes`, `read_note`, `list_files`, `search_files`, `read_file`, SSRF-safe public `https://` `fetch_url`, and read-only `search_gmail`). Sensitive notes stay withheld; `fetch_url` rejects non-HTTPS, credentials-in-URL, and non-global IPs (including redirect hops). Every tool call streams live (`tool`, `args`, `preview`, `ok`, `ms`) into the Run IDE step lanes (`Swarms.tsx`). Fixed `_gather_materials()` dict/argument calls against `SourceLibrary`.
+  3. **Recurring Local Schedules (`J1`, `POST /api/swarms/{sid}/schedule`, `Hub.watch_swarms`):** Persists `manual | daily | weekly` schedules + hour/day inside `agent_swarms.config_json`. Background ticker checks every 5 minutes, respects Game Mode, and never silently falls back to cloud APIs unless the user explicitly assigned one.
+- **Revisit if:** users want cron expressions beyond daily/weekly or want write-enabled external tools (always gated through the Inbox).
+

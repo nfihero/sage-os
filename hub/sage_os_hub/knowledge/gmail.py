@@ -127,13 +127,55 @@ class GmailWatcher:
             for r in rows
         ]
 
+    @property
+    def enabled(self) -> bool:
+        return bool(self.drive.gmail_connected)
+
     def status(self) -> dict[str, Any]:
         return {
-            "enabled": self.drive.gmail_connected,
+            "enabled": self.enabled,
             "last_sync": self._last_sync,
             "last_error": self._last_error,
             "matches": len(self.all_matches()),
         }
+
+    def search_messages(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Read-only Gmail metadata search for tool-calling personal agents (D58). Never writes or sends mail."""
+        if not self.drive.gmail_connected:
+            raise DriveError("Gmail read-only access isn't enabled yet.")
+        q = (query or "").strip()[:300]
+        if not q:
+            return []
+        token = self.drive.access_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        out: list[dict[str, Any]] = []
+        lim = max(1, min(10, int(limit)))
+        with httpx.Client(timeout=httpx.Timeout(10.0, read=15.0), headers=headers) as client:
+            r = client.get(f"{GMAIL_API}/messages", params={"q": q, "maxResults": lim})
+            if r.status_code != 200:
+                return []
+            for ref in (r.json().get("messages") or [])[:lim]:
+                mid = str(ref.get("id") or "")
+                if not mid:
+                    continue
+                mr = client.get(
+                    f"{GMAIL_API}/messages/{mid}",
+                    params={"format": "metadata", "metadataHeaders": ["Subject", "From", "Date"]},
+                )
+                if mr.status_code != 200:
+                    continue
+                data = mr.json()
+                hdrs = (data.get("payload") or {}).get("headers") or []
+                tid = str(data.get("threadId") or mid)
+                out.append({
+                    "id": mid,
+                    "subject": _header(hdrs, "Subject")[:240],
+                    "sender": _header(hdrs, "From")[:200],
+                    "date": _header(hdrs, "Date")[:100],
+                    "snippet": str(data.get("snippet") or "")[:300],
+                    "url": f"https://mail.google.com/mail/u/0/#all/{tid}",
+                })
+        return out
 
     def sync_now(self) -> dict[str, Any]:
         """Check Gmail (read-only) for confirmations/interviews matching tracked job applications."""

@@ -12,6 +12,20 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.42.0] — 2026-12-20
+
+AI-Guided Agentic Workflow Builder (**✦ DESIGN WITH AI**), real multi-step tool-calling execution inside personal agents/swarms (`Bookshelf`, `Files`, SSRF-safe `HTTPS Web`, read-only `Gmail`) with live Run IDE tool-call streams, and recurring local schedules (`J1`, D58).
+**Gate: 404 Linux pytest passed (4 new tests in `test_v42_agentic_workflows.py`), UI build clean, visually verified at 1440×900, 1366×768 and 375×812.**
+
+### Added
+- **AI-Guided Workflow Designer (`swarms.py`, `POST /api/swarms/design`, `Swarms.tsx`):** Upgraded **+ NEW SWARM** into a 2-mode studio (**✦ DESIGN WITH AI** default + **MANUAL EDITOR**). Describe any repeatable job in plain English, let your local or cloud model ask 1–2 quick clarifying questions if needed, and auto-generate an editable multi-agent workflow (name, Bookshelf output folder, safe read-only tool permissions, schedule, and specialist prompts) with 1-click **SAVE & RUN NOW →** (and a deterministic fallback so small 3B–4B models never break).
+- **Real Tool-Calling Execution Loop (`_run_agent_with_tools`, `swarms.py`, `gmail.py`, `Swarms.tsx`):** Every research and custom swarm specialist can actively invoke read-only tools (`search_notes`, `read_note`, `list_files`, `search_files`, `read_file`, SSRF-safe public `https://` `fetch_url`, and read-only `search_gmail`) up to 4 turns per step using a micro-model-friendly JSON protocol. Live `TOOL CALLS (N)` badges with timings and previews stream directly inside each Run IDE step lane.
+- **Recurring Local Schedules (`J1`, `POST /api/swarms/{sid}/schedule`, `Hub.watch_swarms`):** Configure any workflow as `Manual`, `Daily`, or `Weekly` at a chosen local hour; background watcher respects Game Mode and never silently hits cloud APIs.
+
+### Fixed
+- **No duplicate `sage-os-hub` Dock icon on macOS (`sage-os-hub.spec`):** Switched the PyInstaller spec to `console=(sys.platform != "win32")` so macOS uses the headless UNIX CLI bootloader (`run`) instead of the windowed AppKit bootloader (`runw`), preventing `sage-os-hub` from spawning its own Dock icon on launch or after updates while keeping Windows console-free.
+- **Swarm background context gathering (`swarms.py`):** Fixed `_gather_materials()` calling `SourceLibrary.read()` with `chars=` instead of `limit=` and expecting list returns instead of `{"results": [...]}` dicts from `sources.search()` / `index.search()`.
+
 ## [0.41.1] — 2026-12-20
 
 Fixes repeated macOS Keychain password prompts and 90-second hub startup timeouts after every app update by using an owner-only AES-256-GCM encrypted local secret vault on ad-hoc signed macOS builds.
