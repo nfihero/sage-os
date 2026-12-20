@@ -213,10 +213,10 @@ def fix_shared_pages(markers: list[tuple[int, int, str]], doc: str) -> list[tupl
     return out
 
 
-def split_document(copy_path: Path, text: str, title: str) -> tuple[str, list[Section]]:
+def split_document(copy_path: Path | None, text: str, title: str) -> tuple[str, list[Section]]:
     """-> (the text the sections index into, sections). For PDFs the text is rebuilt page by page so
-    bookmarks can be placed exactly; otherwise it is the library's extracted text."""
-    if copy_path.suffix.lower() == ".pdf":
+    bookmarks can be placed exactly; for OCR'd scanned PDFs or other formats, the extracted text is tiled directly."""
+    if copy_path and copy_path.suffix.lower() == ".pdf" and "[OCR · p." not in (text or ""):
         pages = pdf_pages(copy_path)
         offsets, buf, pos = [], [], 0
         for p in pages:
@@ -238,5 +238,10 @@ def split_document(copy_path: Path, text: str, title: str) -> tuple[str, list[Se
     else:
         doc = text
         sections = tile(doc, text_markers(doc), title)
+        if "[OCR · p." in (doc or ""):
+            for s in sections:
+                nums = [int(n) for n in re.findall(r"\[OCR · p\. (\d+)\]", doc[s.start:s.end])]
+                if nums:
+                    s.pages = [min(nums), max(nums)]
     check_tiling(sections, len(doc))
     return doc, sections

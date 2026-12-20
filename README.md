@@ -67,6 +67,10 @@ data stays (see *Where your data lives* below) until you delete that folder your
 
 ## What it does
 
+- **Offline Local OCR for Scans & Images (v0.41.0, D57):** drop CamScanner handouts, scanned transcripts, older PDF
+  filings, or photos of lecture slides/whiteboards into Bookshelf — Sage OS reads them offline via your computer's
+  built-in OCR (Apple Vision on Mac, WinRT OCR on Windows, Tesseract on Linux) so they are immediately searchable,
+  citable, and ready for Quick Brief or Agents.
 - **Visible Default-Browser Auto-Fill & Google Suite (v0.40.0, D56):** auto-fill approved internship/job applications
   visibly in your default browser (with standalone Chromium fallback) including resume PDF attachment — pausing cleanly
   before Submit for login, verification, and review; connect read-only Google Suite (`Drive` notes/agent skills +

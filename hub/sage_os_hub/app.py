@@ -1529,8 +1529,11 @@ def create_app(cfg: Config | None = None, start_adapters: bool = True) -> FastAP
             await hub.sync_soon("library")
         else:
             asyncio.create_task(hub.sync_soon("library"))
+        from .knowledge.ocr import ocr_backend
+        ocr = ocr_backend()
         return {"saved": dest.name, "bytes": size, "source": "library", "path": dest.name,
-                "title": readable_title(dest.name), "pages": info["pages"], "scanned": info["scanned"]}
+                "title": readable_title(dest.name), "pages": info["pages"], "scanned": info["scanned"],
+                "ocr_available": bool(ocr["available"]), "ocr_engine": ocr["engine"]}
 
     @app.post("/api/bookshelf/folders", dependencies=W)
     async def bookshelf_add_folder(body: FolderBody):

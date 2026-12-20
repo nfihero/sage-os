@@ -27,6 +27,7 @@ import httpx
 from ..connectors.chat import ThinkFilter
 from ..sync import new_id
 from .digest import readable_title
+from .ocr import extract_pdf_with_ocr, ocr_backend
 from .proposals import ProposalError, SensitiveContent
 from .sections import pdf_pages, split_document
 from .sources import extract_text
@@ -115,6 +116,8 @@ def _page_marked_text(file_path: Path | None, full_text: str) -> tuple[str, int 
             with contextlib.redirect_stderr(io.StringIO()):
                 pages = pdf_pages(file_path)
             if pages:
+                if "[OCR · p." in (full_text or ""):
+                    return full_text, len(pages)
                 marked = "\n\n".join(f"[p. {i}]\n{p.strip()}" for i, p in enumerate(pages, 1) if p.strip())
                 return marked or full_text, len(pages)
         except Exception:                              # noqa: BLE001
@@ -300,20 +303,41 @@ class Briefs:
             raise ValueError(f"style must be one of {', '.join(STYLES)}")
         file_path, full = self._resolve_doc(source, rel)
         info = inspect_file(file_path) if file_path else {"pages": None, "scanned": False}
+        used_ocr = bool(info["scanned"])
+        needs_async_ocr = False
         if info["scanned"]:
-            raise ScannedDocumentError(
-                "This PDF looks like a scan (images only, with no selectable text). "
-                "Text-based PDFs work today; built-in offline OCR is coming in a future update."
-            )
-        if not (full or "").strip():
+            non_space = len(re.sub(r"\s+", "", full or ""))
+            if non_space < SCANNED_CHAR_FLOOR:
+                if not ocr_backend()["available"] or not file_path:
+                    raise ScannedDocumentError(
+                        "This PDF looks like a scan (images only, with no selectable text), and no offline OCR engine is available on this system."
+                    )
+                if (info["pages"] or 1) <= 3:
+                    full, _did_ocr, _ocr_pages = extract_pdf_with_ocr(file_path)
+                    if len(re.sub(r"\s+", "", full or "")) < SCANNED_CHAR_FLOOR:
+                        raise ScannedDocumentError(
+                            "This PDF looks like a scan and offline OCR found no readable text."
+                        )
+                else:
+                    needs_async_ocr = True
+
+        if not needs_async_ocr and not (full or "").strip():
             raise ValueError("This document has no readable text to summarize.")
 
         title = readable_title(rel)
-        text, secs = split_document(file_path, full, title)
-        marked, pdf_count = _page_marked_text(file_path, text)
-        pages = info["pages"] or pdf_count
-        single_pass = len(secs) <= 1 and len(marked) <= SINGLE_PASS_CHARS
-        chunks_total = 1 if single_pass else len(secs)
+        if needs_async_ocr:
+            pages = info["pages"]
+            single_pass = False
+            chunks_total = 1
+            marked, text, secs = "", "", []
+            init_stage = "running offline OCR"
+        else:
+            text, secs = split_document(file_path, full, title)
+            marked, pdf_count = _page_marked_text(file_path, text)
+            pages = info["pages"] or pdf_count
+            single_pass = len(secs) <= 1 and len(marked) <= SINGLE_PASS_CHARS
+            chunks_total = 1 if single_pass else len(secs)
+            init_stage = "summarizing" if single_pass else "reading"
 
         bid, now = new_id("br_"), time.time()
         with self.lock:
@@ -322,14 +346,20 @@ class Briefs:
                 "chunks_done, chunks_total, pages, markdown, error, scanned, saved_uid, saved_batch, saved_path, created, updated) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (bid, source, rel, title, style, provider, model, "running",
-                 "summarizing" if single_pass else "reading", 0, chunks_total, pages,
-                 None, None, 0, None, None, None, now, now)
+                 init_stage, 0, chunks_total, pages,
+                 None, None, 1 if used_ocr else 0, None, None, None, now, now)
             )
             self.db.commit()
 
-        plan = {"single_pass": single_pass, "marked": marked, "text": text,
-                "propose_to_inbox": propose_to_inbox,
-                "secs": [{"idx": s.idx, "title": s.title, "pages": s.pages, "start": s.start, "end": s.end} for s in secs]}
+        plan = {
+            "single_pass": single_pass,
+            "marked": marked,
+            "text": text,
+            "needs_ocr": needs_async_ocr,
+            "file_path": str(file_path) if file_path else None,
+            "propose_to_inbox": propose_to_inbox,
+            "secs": [{"idx": s.idx, "title": s.title, "pages": s.pages, "start": s.start, "end": s.end} for s in secs],
+        }
         self.publish()
         self.start(bid, plan)
         return self.get(bid)
@@ -378,6 +408,31 @@ class Briefs:
     async def _run(self, bid: str, plan: dict) -> None:
         try:
             job = await asyncio.to_thread(self.get, bid)
+            if plan.get("needs_ocr") and plan.get("file_path"):
+                fp = Path(plan["file_path"])
+                loop = asyncio.get_running_loop()
+
+                def _ocr_prog(done: int, total: int) -> None:
+                    self._update(bid, stage=f"running offline OCR (page {done}/{total})")
+                    loop.call_soon_threadsafe(self.publish)
+
+                full, _used, _n_ocr = await asyncio.to_thread(extract_pdf_with_ocr, fp, progress_cb=_ocr_prog)
+                if len(re.sub(r"\s+", "", full or "")) < SCANNED_CHAR_FLOOR:
+                    raise ScannedDocumentError("This PDF looks like a scan and offline OCR found no readable text.")
+                text, secs = await asyncio.to_thread(split_document, fp, full, job["title"])
+                marked, _pdf_count = await asyncio.to_thread(_page_marked_text, fp, text)
+                single_pass = len(secs) <= 1 and len(marked) <= SINGLE_PASS_CHARS
+                chunks_total = 1 if single_pass else len(secs)
+                plan["single_pass"] = single_pass
+                plan["marked"] = marked
+                plan["text"] = text
+                plan["secs"] = [{"idx": s.idx, "title": s.title, "pages": s.pages, "start": s.start, "end": s.end} for s in secs]
+                await asyncio.to_thread(
+                    self._update, bid, chunks_total=chunks_total,
+                    stage="summarizing" if single_pass else "reading",
+                )
+                self.publish()
+
             provider = self.hub.providers.get(job["provider"])
             if provider is None:
                 raise RuntimeError(f"AI provider {job['provider']!r} isn't configured")

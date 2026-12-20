@@ -60,6 +60,14 @@ export default function Sources({ panel, doc, onBrief }: {
               />
             </div>
           )}
+          {!q.trim() && data?.ocr && (
+            <div className="mb-2 flex items-center justify-between text-[10.5px] font-mono text-mute" data-testid="ocr-status">
+              <span>OFFLINE OCR (SCANS &amp; IMAGES)</span>
+              <span className={data.ocr.available ? "text-cyan" : "text-amber"}>
+                {data.ocr.available ? (data.ocr.engine ?? "ready") : "unavailable"}
+              </span>
+            </div>
+          )}
           {!q.trim() && files.length > 0 && (
             <div className="mb-3">
               <div className="display mb-1.5 text-[10.5px] tracking-[.16em] text-cyan/85">YOUR FILES ({files.length})</div>

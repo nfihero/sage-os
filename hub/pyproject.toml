@@ -1,6 +1,6 @@
 [project]
 name = "sage-os-hub"
-version = "0.40.1"
+version = "0.41.0"
 description = "Sage OS hub: one event stream over Hermes, Claude Code and the local GPU (Phase 1: read-only)"
 requires-python = ">=3.12"
 dependencies = [
@@ -12,6 +12,8 @@ dependencies = [
     "claude-agent-sdk>=0.2",
     "pyyaml>=6",
     "pypdf>=5",
+    "pypdfium2>=4",             # render scanned PDF pages for offline local OCR (S2, D57)
+    "pillow>=10",               # image handling for offline local OCR (S2, D57)
     "numpy>=2",                 # meaning-based search (K14)
     "keyring>=25",              # secrets in the OS keychain (D40, Y2)
     "cryptography>=42",         # each device's pairing key (Y2) and the sync listener's TLS (P1)

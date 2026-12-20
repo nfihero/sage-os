@@ -117,6 +117,16 @@ def run(out: Path, with_engine: bool) -> int:
             return text.splitlines()[11:16]
         check("a problem report can be made", report)
 
+        def swarms_and_files():
+            sw = c.get("/api/swarms")
+            assert sw.status_code == 200 and isinstance(sw.json().get("swarms"), list), f"swarms panel failed: {sw.status_code}"
+            fl = c.get("/api/sources/files")
+            assert fl.status_code == 200 and isinstance(fl.json().get("files"), list), f"sources/files failed: {fl.status_code}"
+            from .knowledge.ocr import ocr_backend
+            ocr = ocr_backend()
+            return {"swarms": len(sw.json()["swarms"]), "files": len(fl.json()["files"]), "ocr": ocr}
+        check("swarms, bookshelf files, and offline OCR engine", swarms_and_files)
+
         if with_engine:
             def engine():
                 hub = state["app"].state.hub

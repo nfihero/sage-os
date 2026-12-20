@@ -1356,8 +1356,17 @@ review.
   5. **Updated 3-release roadmap:** `0.40.0` (this pass) → `0.41.0` (Offline Local OCR `S2`) → `0.42.0` (AI-Guided General Agentic Workflow Builder + real tool-calling swarms + recurring schedules + Strict Cited "Ask Bookshelf" `K11` + In-App Note Editor) → LAN Sync `P2/P3`.
 - **Revisit if:** users want interactive Safari/Firefox WebDriver support beyond Chromium CDP or want Google OAuth verified publicly beyond Google's 100-tester cap.
 
+## D57 — Offline Local OCR (`S2`) & CI Self-Check Hardening
 
-
-
-
-
+- **Date / by:** 2026-12-20, overnight release pass (`v0.41.0`)
+- **Status:** accepted; built in `0.41.0`.
+- **Why:**
+  1. Students and white-collar workers regularly drop CamScanner handouts, photographed lecture slides/whiteboards, scanned transcripts, and older scanned SEC filings into Bookshelf — previously those files failed Quick Brief with `ScannedDocumentError` or were skipped as `"image (no text yet)"`.
+  2. Shipping Tesseract or a multi-hundred-MB vision model inside the desktop installer would bloat releases and complicate Windows/macOS packaging. Both macOS (Apple Vision `VNRecognizeTextRequest`) and Windows 10/11 (WinRT `Windows.Media.Ocr.OcrEngine`) already ship fast, private, offline OCR engines built into the OS.
+  3. Recent features (`/api/swarms`, `/api/sources/files`, offline OCR) should be exercised on every CI release build by `--self-check`.
+- **Decision:**
+  1. **OS-Native Offline OCR (`hub/sage_os_hub/knowledge/ocr.py`):** Uses Apple Vision via built-in `osascript -l JavaScript` (`macos-vision`, zero Xcode CLT required, runs on Apple Silicon Neural Engine), WinRT OCR via PowerShell (`windows-ocr`, Windows 10/11), and `tesseract` CLI fallback on Linux.
+  2. **Selective PDF Rasterization (`pypdfium2` + `pillow`, bundled in `sage-os-hub.spec`):** Only PDF pages with `< 60` non-whitespace characters from `pypdf` are rendered (capped at `MAX_OCR_PAGES = 40`), so normal digital PDFs incur zero OCR latency. Extracted pages carry `[OCR · p. N]` markers, preserved by `split_document()` in `sections.py` so Quick Brief and Deep Digest keep accurate page citations.
+  3. **Smart Source Sync & Quick Brief Integration (`sources.py`, `summarize.py`, `AddDocs.tsx`, `Sources.tsx`):** Bumped `EXTRACT_VERSION = 4`. Dropped images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.heic`) and scanned PDFs are OCR'd and full-text indexed; copied external folders (like Google Drive) skip non-text/blank photos cleanly (`"image (no readable text found)"`) so vacation photos never bloat `data/sources/`. Quick Brief automatically OCRs scanned PDFs (with live page progress on multi-page scans) before summarizing, raising `ScannedDocumentError` only if OCR is unavailable or finds no readable text.
+  4. **Self-Check Hardening (`selfcheck.py`):** Added `swarms, bookshelf files, and offline OCR engine` check to `--self-check`.
+- **Revisit if:** users want handwriting-heavy multi-language OCR packs beyond the OS profile languages or want per-folder OCR opt-out for image-heavy folders.

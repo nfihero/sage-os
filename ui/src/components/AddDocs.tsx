@@ -5,11 +5,11 @@ import { QuickBriefAction } from "./QuickBrief";
 
 export type UploadedDoc = {
   saved: string; bytes: number; source: string; path: string; title: string;
-  pages?: number | null; scanned?: boolean;
+  pages?: number | null; scanned?: boolean; ocr_available?: boolean; ocr_engine?: string | null;
 };
 
-/** Adding your documents from the app (O0, D51): files picked or dropped go into the Bookshelf; a folder picked in the
- *  computer's own folder picker becomes a source. Right after dropping a file, offers 1-click Quick Brief. */
+/** Adding your documents from the app (O0, D51, D57): files picked or dropped go into the Bookshelf; a folder picked in the
+ *  computer's own folder picker becomes a source. Scanned PDFs and images run through offline OCR automatically. */
 export default function AddDocs({ compact, onUploaded, onBrief, hideQuickBrief }: {
   compact?: boolean;
   onUploaded?: (docs: UploadedDoc[]) => void;
@@ -43,6 +43,8 @@ export default function AddDocs({ compact, onUploaded, onBrief, hideQuickBrief }
           title: body.title ?? f.name,
           pages: body.pages ?? null,
           scanned: !!body.scanned,
+          ocr_available: body.ocr_available ?? true,
+          ocr_engine: body.ocr_engine ?? null,
         });
         done++;
       } catch (e) { failed.push(`${f.name}: ${(e as Error).message}`); }
@@ -51,11 +53,14 @@ export default function AddDocs({ compact, onUploaded, onBrief, hideQuickBrief }
       setRecent(added[added.length - 1]);
       onUploaded?.(added);
     }
-    const scannedCount = added.filter((d) => d.scanned).length;
+    const scannedDocs = added.filter((d) => d.scanned);
+    const ocrReady = scannedDocs.every((d) => d.ocr_available !== false);
     setMsg(failed.length
       ? { tone: "err", text: `Added ${done} of ${files.length}. Not added: ${failed.join("; ")}` }
-      : scannedCount
-        ? { tone: "busy", text: `Added ${done} file${done === 1 ? "" : "s"}. ${scannedCount === 1 ? "That PDF looks like a scan (images only, no selectable text)." : `${scannedCount} PDFs look like scans (no selectable text).`} Text-based PDFs work today; built-in offline OCR is coming next.` }
+      : scannedDocs.length
+        ? ocrReady
+          ? { tone: "ok", text: `Added ${done} file${done === 1 ? "" : "s"}. Scanned PDF read via offline OCR — searchable and ready for Quick Brief.` }
+          : { tone: "busy", text: `Added ${done} file${done === 1 ? "" : "s"}. Scanned PDF detected, and no offline OCR engine is available on this system.` }
         : { tone: "ok", text: `Added ${done} file${done === 1 ? "" : "s"}. Sage is reading ${done === 1 ? "it" : "them"} now; search finds ${done === 1 ? "it" : "them"} in a moment.` });
   };
   const folder = async (typed?: string) => {
@@ -77,7 +82,7 @@ export default function AddDocs({ compact, onUploaded, onBrief, hideQuickBrief }
     <div onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); upload([...e.dataTransfer.files]); }}
       className={`flex flex-col gap-2 border border-dashed p-3 ${over ? "border-cyan bg-cyan/10" : "border-cyan/30"}`} data-testid="add-docs">
-      {!compact && <div className="copy text-[13px] text-ink">Add your documents <span className="text-mute">(PDF, Word, slides, spreadsheets, text). You can also drop files here.</span></div>}
+      {!compact && <div className="copy text-[13px] text-ink">Add your documents <span className="text-mute">(PDF, scans, images, Word, slides, spreadsheets, text). You can also drop files here.</span></div>}
       <div className="flex flex-wrap gap-2">
         <button className="chip h-8 px-3" onClick={() => input.current?.click()}>+ ADD FILES</button>
         <button className="chip h-8 px-3" onClick={() => folder()} title="Sage keeps a copy of the folder and reads it; your files are never changed">+ ADD A FOLDER</button>
@@ -91,7 +96,7 @@ export default function AddDocs({ compact, onUploaded, onBrief, hideQuickBrief }
         </div>
       )}
       {msg && <p role="status" className={`copy m-0 text-[12.5px] ${msg.tone === "err" ? "text-red" : msg.tone === "busy" ? "text-amber" : "text-cyan"}`}>{msg.text}</p>}
-      {!hideQuickBrief && recent && !recent.scanned && onBrief && (
+      {!hideQuickBrief && recent && (!recent.scanned || recent.ocr_available !== false) && onBrief && (
         <div className="border-t border-cyan/15 pt-2">
           <QuickBriefAction source={recent.source} path={recent.path} title={recent.title} compact onStarted={onBrief} />
         </div>

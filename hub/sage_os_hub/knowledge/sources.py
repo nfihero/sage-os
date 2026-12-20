@@ -23,14 +23,16 @@ from pathlib import Path
 
 from .gdrive import NATIVE, DriveError, GoogleDrive
 from .index import HIT_END, HIT_START, fts_query
+from .ocr import OCR_IMAGE_EXTS, extract_pdf_with_ocr, ocr_backend, ocr_image
 from .screen import screen
 
 TEXT = {".md", ".txt", ".csv", ".tsv", ".json", ".tex", ".rtf", ".py", ".java", ".js", ".ts", ".tsx", ".c", ".cpp",
         ".h", ".cs", ".r", ".m", ".sql", ".sh", ".yaml", ".yml", ".toml", ".xml", ".vtt", ".srt"}
 RICH = {".pdf", ".docx", ".pptx", ".xlsx", ".xlsm", ".html", ".htm", ".ipynb", ".epub"}
+IMAGES = OCR_IMAGE_EXTS
 SKIP_REASONS = {                      # extension -> why it isn't copied
     **dict.fromkeys((".mp4", ".mov", ".m4a", ".mp3", ".wav", ".avi", ".mkv"), "media"),
-    **dict.fromkeys((".jpg", ".jpeg", ".png", ".gif", ".heic", ".webp", ".bmp", ".svg"), "image (no text yet)"),
+    **dict.fromkeys((".gif", ".svg"), "image (animation or vector)"),
     **dict.fromkeys((".zip", ".7z", ".rar", ".dmg", ".pkg", ".exe", ".msi", ".iso", ".jar"), "archive or installer"),
     **dict.fromkeys((".class", ".o", ".pyc", ".dll", ".so", ".blend", ".psd"), "binary"),
     **dict.fromkeys((".gdoc", ".gsheet", ".gslides", ".gform", ".gdraw", ".gmap", ".gsite"),
@@ -79,10 +81,11 @@ class RemoteFile:
 
 
 # -- text extraction ------------------------------------------------------------------------------
-EXTRACT_VERSION = 3   # bump when extraction changes, so the next sync re-extracts every file
+EXTRACT_VERSION = 4   # bump when extraction changes, so the next sync re-extracts every file
 # 2: spreadsheet cells (and Word table cells) are tab-separated. Version 1 glued neighbouring cells
 #    together ("4","1","1","1" -> "4111"), which made long digit runs look like card or ID numbers.
 # 3: headings in Word, HTML and EPUB become markdown `#` lines (chapters for K12); EPUB read; no PDF page cap.
+# 4: offline local OCR (S2) on scanned PDF pages (< 60 chars) and image files (png/jpg/webp/tiff/bmp/heic).
 
 HTML_HEAD = re.compile(r"(?is)<h([1-3])\b[^>]*>(.*?)</h\1>")
 
@@ -138,11 +141,11 @@ def extract_text(path: Path) -> str:
     """Plain text of a document, best effort. Raises on files that can't be read at all."""
     ext = path.suffix.lower()
     if ext == ".pdf":
-        from pypdf import PdfReader
-        reader = PdfReader(str(path))
-        if reader.is_encrypted:
-            raise ValueError("encrypted PDF")
-        return "\n\n".join((p.extract_text() or "") for p in reader.pages)
+        text, _used_ocr, _ocr_pages = extract_pdf_with_ocr(path)
+        return text
+    if ext in IMAGES:
+        txt = ocr_image(path)
+        return f"[OCR · image]\n{txt}" if txt else ""
     if ext in (".docx", ".pptx", ".xlsx", ".xlsm", ".epub"):
         with zipfile.ZipFile(path) as z:
             names = z.namelist()
@@ -224,7 +227,9 @@ class SourceLibrary:
                         skipped.append((rel, "Google file: connect Google Drive in Sources to include it"))
                     elif ext in SKIP_REASONS:
                         skipped.append((rel, SKIP_REASONS[ext]))
-                    elif ext not in TEXT | RICH:
+                    elif ext in IMAGES and not ocr_backend()["available"]:
+                        skipped.append((rel, "image (offline OCR unavailable on this system)"))
+                    elif ext not in TEXT | RICH | IMAGES:
                         skipped.append((rel, f"unsupported type ({ext or 'no extension'})"))
                     else:
                         try:
@@ -262,7 +267,9 @@ class SourceLibrary:
                     skipped.append((rel, "looks private by its name"))
                 elif ext in SKIP_REASONS and ext not in NATIVE:
                     skipped.append((rel, SKIP_REASONS[ext]))
-                elif ext not in TEXT | RICH and ext not in NATIVE:
+                elif ext in IMAGES and not ocr_backend()["available"]:
+                    skipped.append((rel, "image (offline OCR unavailable on this system)"))
+                elif ext not in TEXT | RICH | IMAGES and ext not in NATIVE:
                     skipped.append((rel, f"unsupported type ({ext or 'no extension'})"))
                 elif f["size"] > (MAX_BOOK if ext in (".pdf", ".epub") else MAX_FILE):
                     skipped.append((rel, "too large"))
@@ -335,6 +342,12 @@ class SourceLibrary:
                         text, status, reason = "", "copied", f"text not readable ({type(exc).__name__})"
                     else:
                         status, reason = "indexed", None
+                    # For synced external folders (Drive/local copies), don't copy decorative/non-text photos.
+                    if spec.copy and target.suffix.lower() in IMAGES and len(re.sub(r"\s+", "", text.replace("[OCR · image]", ""))) < 10:
+                        target.unlink(missing_ok=True)
+                        skipped.append((rel, "image (no readable text found)"))
+                        self._forget(name, rel)
+                        continue
                     category = screen(text) if text else None
                     if category:                                 # K4: private content never stays in the copy
                         if spec.copy:                            # (a file indexed in place is the user's: left alone)
@@ -455,7 +468,12 @@ class SourceLibrary:
                             "skipped": [{"path": r, "reason": why} for r, why in skipped],
                             "syncing": self.syncing == name, "google": spec.google})
             total_files = sum(x["files"] for x in out)
-            return {"sources": out, "total_files": total_files, "google": self.drive.status() if self.drive else None}
+            return {
+                "sources": out,
+                "total_files": total_files,
+                "google": self.drive.status() if self.drive else None,
+                "ocr": ocr_backend(),
+            }
 
     def search(self, text: str, limit: int = 20) -> dict:
         return self._search(text, fts_query(text), limit)

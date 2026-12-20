@@ -12,6 +12,16 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.41.0] — 2026-12-20
+
+Offline Local OCR (`S2`) for scanned PDFs and images using OS-native engines (Apple Vision on macOS, WinRT OCR on Windows, Tesseract on Linux + selective `pypdfium2` rasterization), wired into Bookshelf Sources, Quick Brief, and Deep Digest, plus CI `--self-check` hardening (D57).
+**Gate: 398 Linux pytest passed (6 new tests in `test_ocr.py`), UI build clean, visually verified at 1440×900, 1366×768 and 375×812.**
+
+### Added
+- **Offline Local OCR Engine (`knowledge/ocr.py`, `pyproject.toml`, `sage-os-hub.spec`):** Zero cloud calls and zero model downloads — runs Apple Vision (`VNRecognizeTextRequest` via built-in JXA) on macOS, WinRT `Windows.Media.Ocr.OcrEngine` on Windows, and `tesseract` on Linux. Selectively renders only low-text PDF pages (`< 60` chars, capped at 40 pages) via `pypdfium2`, leaving digital PDFs at 0 ms OCR overhead. Stamps `[OCR · p. N]` and `[OCR · image]` markers.
+- **Scanned PDFs & Images in Bookshelf & Quick Brief (`sources.py`, `sections.py`, `summarize.py`, `AddDocs.tsx`, `Sources.tsx`):** Bumped `EXTRACT_VERSION = 4`; images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.heic`) and scanned PDFs are OCR'd, K4 secret-screened, and full-text indexed (external Drive/folder copies skip decorative/non-text photos cleanly). Quick Brief automatically runs offline OCR on scanned PDFs (with live page progress on multi-page scans), and Bookshelf → Files shows an `OFFLINE OCR` engine status indicator.
+- **CI Self-Check Hardening (`selfcheck.py`):** Added `/api/swarms`, `/api/sources/files`, and `ocr_backend()` verification to `--self-check`.
+
 ## [0.40.1] — 2026-12-19
 
 One-screen **Apply to One Link** workflow (auto-resolving real job descriptions & custom form questions like Stripe Greenhouse postings + inline Resume/Transcript/Recommendation drop), simplified **Bookshelf** (`FILES` + `NOTES` with live uploaded file list & unified top-bar counter), quieter **TopBar**, and fixed Claude Code workspace bug on fresh Macs/PCs.
