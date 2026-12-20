@@ -8,7 +8,7 @@ type Info = {
   library: { path: string; notes: number; notes_bytes: number; files: number; files_bytes: number; sync: string | null; conflicts: string[] } | null;
   vault: string;
   device: { id: string; name: string; created: number; pairing_key: string | null };
-  secrets: "keychain" | "files";
+  secrets: "keychain" | "vault" | "files";
 };
 const mb = (b: number) => (b > 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : `${(b / 2 ** 20).toFixed(1)} MB`);
 
@@ -123,7 +123,9 @@ export default function Storage() {
             <p className="mt-1 text-mute">When you pair this device with another, both screens show these characters; check they match. Its secret half,
               like your API keys and Google sign-in, is kept by {info.secrets === "keychain"
                 ? (navigator.platform.includes("Mac") ? "the macOS Keychain" : "Windows Credential Manager") + ", never in a file"
-                : "a file only you can read, because this computer has no keychain"}.</p>
+                : info.secrets === "vault"
+                  ? "an encrypted local vault on this Mac (owner-only, never synced — no Keychain prompts after updates)"
+                  : "a file only you can read, because this computer has no keychain"}.</p>
           </div>
         </section>
       </div>

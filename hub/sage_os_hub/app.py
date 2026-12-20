@@ -143,7 +143,8 @@ class Hub:
         self.usage = Usage(self.store.db, self.store.lock)                 # D40: tokens, prices, spend
         self.firstrun = FirstRun(cfg.data_dir, fresh)                      # U2: time to the first answer
         self.usage.on_record = lambda row: self.firstrun.mark("first_answer") if row["tokens_out"] else None
-        self.keys = Keys()                                                 # D40: API keys in the OS keychain
+        self.keys = Keys()                                                 # D40: OS keychain or encrypted local vault
+        self.keys.attach_data_dir(cfg.data_dir)
         self.panels: dict = {}
         self.subscribers: set[asyncio.Queue] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -711,7 +712,7 @@ class Hub:
         out = {"data": {"path": str(cfg.data_dir), "bytes": data_bytes, "files": data_files,
                         "legacy": cfg.data_dir == ROOT / "data"},
                "library": None, "vault": str(self.vault.root), "device": self.device_info(),
-               "secrets": "keychain" if self.drive.store is not None and self.drive.store.in_keychain else "files"}
+               "secrets": self.keys.mode if self.drive.store is not None and self.drive.store.in_keychain else "files"}
         lib = cfg.library
         if lib is not None:
             nb, nn = storage.folder_size(lib / "Notes")

@@ -12,6 +12,14 @@ user asks. 0.4.0 bundles A1 and K1 because neither was released on its own when 
 
 ## [Unreleased]
 
+## [0.41.1] — 2026-12-20
+
+Fixes repeated macOS Keychain password prompts and 90-second hub startup timeouts after every app update by using an owner-only AES-256-GCM encrypted local secret vault on ad-hoc signed macOS builds.
+**Gate: 400 Linux pytest passed (2 new tests in `test_secrets.py`), UI build clean, `release_notes.py` verified.**
+
+### Fixed
+- **Zero macOS Keychain prompt storms on updates (`keys.py`, `app.py`, `selfcheck.py`, `Storage.tsx`):** Ad-hoc signed macOS builds receive a new code-signature `cdhash` on every release, causing macOS Login Keychain to prompt for the login password once per stored secret during `Hub.__init__` and stall startup past Tauri's 90-second timeout. On ad-hoc signed macOS builds (no Apple Developer ID `TeamIdentifier`), `Keys` now stores secrets in an owner-only (`0600`) AES-256-GCM encrypted vault (`secrets.vault`, HKDF-SHA256 bound to `IOPlatformUUID` + per-machine salt, never synced), eliminating all update Keychain dialogs and restoring instant startup. Windows Credential Manager and Developer-ID-signed macOS builds continue using the OS keychain unchanged, and `Keys.usable()` is cached to avoid redundant probes.
+
 ## [0.41.0] — 2026-12-20
 
 Offline Local OCR (`S2`) for scanned PDFs and images using OS-native engines (Apple Vision on macOS, WinRT OCR on Windows, Tesseract on Linux + selective `pypdfium2` rasterization), wired into Bookshelf Sources, Quick Brief, and Deep Digest, plus CI `--self-check` hardening (D57).

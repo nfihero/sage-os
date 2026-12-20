@@ -81,6 +81,12 @@ def run(out: Path, with_engine: bool) -> int:
         check("the price list", pricing)
 
         def keychain():
+            hub = state["app"].state.hub
+            if hub.keys.mode == "vault":
+                hub.keys.set("__selfcheck__", "ok")
+                assert hub.keys.get("__selfcheck__") == "ok"
+                hub.keys.delete("__selfcheck__")
+                return "EncryptedVaultBackend"
             import keyring
             kr = keyring.get_keyring()
             name = type(kr).__name__

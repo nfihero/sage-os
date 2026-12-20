@@ -92,3 +92,48 @@ def test_no_secret_is_a_plain_file_in_app_data(tmp_path, memory_keychain):
     private = memory_keychain.get_password("Sage OS", f"device-key:{hub.device.id}")
     assert private
     assert files_containing(tmp_path / "d", TOKEN["refresh_token"], TOKEN["access_token"], private) == []
+
+
+def test_encrypted_local_vault_roundtrip_and_no_plaintext(tmp_path):
+    vault = keys.EncryptedVaultBackend(tmp_path / "d")
+    secret = "sk-proj-super-secret-value-9876543210"
+    assert vault.get_password("Sage OS", "openai") is None
+    vault.set_password("Sage OS", "openai", secret)
+    assert vault.get_password("Sage OS", "openai") == secret
+    assert (tmp_path / "d" / "secrets.vault").is_file()
+    assert files_containing(tmp_path / "d", secret, "openai") == []
+    # A fresh backend instance decrypts the same vault cleanly across restarts/updates
+    reloaded = keys.EncryptedVaultBackend(tmp_path / "d")
+    assert reloaded.get_password("Sage OS", "openai") == secret
+    reloaded.delete_password("Sage OS", "openai")
+    assert keys.EncryptedVaultBackend(tmp_path / "d").get_password("Sage OS", "openai") is None
+
+
+def test_adhoc_macos_uses_encrypted_vault_without_touching_os_keyring(tmp_path, monkeypatch):
+    # Bypass conftest's autouse memory_keychain so Keys resolves its real backend selection logic
+    def unpatched_init(self, backend=None):
+        self._kr = backend
+        self._data_dir = None
+        self._cache = {}
+        self._usable_cache = None
+
+    monkeypatch.setattr(keys.Keys, "__init__", unpatched_init)
+    monkeypatch.setattr(keys, "_use_local_vault", lambda: True)
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "google-token.json").write_text(json.dumps(TOKEN), encoding="utf-8")
+
+    app = hub_on(tmp_path)
+    hub = app.state.hub
+    assert hub.keys.mode == "vault"
+    assert isinstance(hub.keys.kr, keys.EncryptedVaultBackend)
+    assert not (tmp_path / "d" / "google-token.json").exists()
+    assert hub.drive.status()["connected"] and hub.drive.status()["account"] == "someone@example.com"
+    assert hub.device_key is not None
+    # Nothing is written in plaintext anywhere in data_dir
+    private = hub.keys.get(f"device-key:{hub.device.id}")
+    assert private
+    assert files_containing(tmp_path / "d", TOKEN["refresh_token"], TOKEN["access_token"], private) == []
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        s = client.get("/api/storage").json()
+        assert s["secrets"] == "vault" and s["device"]["pairing_key"] == hub.device_key.fingerprint
+
